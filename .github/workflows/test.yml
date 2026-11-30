@@ -27,7 +27,7 @@ jobs:
           cache: npm
 
       - name: Setup Python for Z3 & Slither
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -89,7 +89,7 @@ jobs:
           cache: npm
 
       - name: Setup Python for Council & Z3 test bridges
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
