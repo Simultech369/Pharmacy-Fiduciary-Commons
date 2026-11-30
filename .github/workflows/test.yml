@@ -66,7 +66,7 @@ jobs:
 
       - name: Upload Slither JSON report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: slither-ci-report
           path: cache/slither-ci-report.json
@@ -103,7 +103,7 @@ jobs:
         run: npm run coverage
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: solidity-coverage-report
           path: |
