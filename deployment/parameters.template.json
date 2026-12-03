@@ -15,7 +15,7 @@
     "governanceBP": 100,
     "patientClaimBP": 1000,
     "recallDelaySeconds": 2592000,
-    "rootProposalExpirySeconds": 259200,
+    "rootProposalExpirySeconds": 604800,
     "staleDistributionRecoveryDelaySeconds": 15552000
   },
   "merkleProofDistribution": {

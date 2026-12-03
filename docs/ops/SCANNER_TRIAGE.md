@@ -108,13 +108,10 @@ Production high/medium entries:
   - Disposition: accepted empty-balance guard.
   - Rationale: this is a direct no-op guard before a forced-ETH recovery sweep. It does not compare application state for randomness, authorization, or economic thresholds.
 
-- `reentrancy-balance`: `PBMRebateTreasury.depositRebate`, `PBMRebateTreasury.fundExclusionRemediation`, and `PatientFundParticipatoryBudgeting.startRound`.
+- `reentrancy-balance`: `PBMRebateTreasury._pullExactTokens` (shared inbound helper for `depositRebate`, `fundExclusionRemediation`, and bonded `flagExclusion`) and `PatientFundParticipatoryBudgeting._pullExactMatchingTokens` (shared inbound helper for `_startRound` and `topUpSolvency`).
   - Disposition: intentional receive-delta guards, mitigated and regression-tested.
-  - Rationale: these functions read token balance before `safeTransferFrom` and compare it after `safeTransferFrom` to reject fee-on-transfer, rebasing, or otherwise short-paid deposits before internal accounting is published. Short-paid transfers revert with `TokenTransferAmountMismatch`, and transaction rollback reverts token-side effects from the failed funding attempt.
-  - Regression: `test/PBMRebateTreasury.delta.test.js` proves treasury deposits and remediation funding reject short-paid fee-on-transfer tokens. `test/PatientFundParticipatoryBudgeting.test.js` proves matching-pool funding rejects fee-on-transfer tokens before opening a round.
-
-- `reentrancy-no-eth`: `PatientFundParticipatoryBudgeting.startRound`.
-  - Disposition: mitigated and regression-tested. See StartRound Reentrancy Review below.
+  - Rationale: `_pullExactTokens` and `_pullExactMatchingTokens` read token balance before `transferFrom` and compare it after `transferFrom` to reject fee-on-transfer, rebasing, or otherwise short-paid inbound transfers (`TokenTransferAmountMismatch`). All callers are `nonReentrant`, and transaction rollback reverts any effects on mismatch.
+  - Regression: `test/PBMRebateTreasury.delta.test.js` proves treasury deposits and remediation funding reject short-paid fee-on-transfer tokens. `test/PatientFundParticipatoryBudgeting.test.js` proves matching-pool funding and `topUpSolvency` reject fee-on-transfer tokens.
 
 Production low/informational entries:
 

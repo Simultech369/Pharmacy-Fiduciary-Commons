@@ -7,7 +7,7 @@ const { ethers } = require("hardhat");
  */
 describe("Smart Contract Bug Regressions", function () {
   const toWei = (v) => ethers.parseEther(String(v));
-  const MIN_EPOCH_DURATION = 24 * 60 * 60;
+  const MIN_EPOCH_DURATION = 3 * 24 * 60 * 60;
   const RECALL_DELAY = 30 * 24 * 60 * 60;
   const STALE_RECOVERY_DELAY = 180 * 24 * 60 * 60;
   const DisputeResolution = { RELEASE_TO_PHARMACY: 0, SEND_TO_PATIENT_FUND: 1, DISMISS: 2 };

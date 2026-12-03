@@ -246,7 +246,7 @@ describe("PBMRebateTreasury Stale Recovery & Timer Checks", function () {
       "underlying transaction reverted"
     );
 
-    await ethers.provider.send("evm_increaseTime", [4 * 24 * 60 * 60]);
+    await ethers.provider.send("evm_increaseTime", [8 * 24 * 60 * 60]);
     await ethers.provider.send("evm_mine", []);
 
     expect(await treasury.getRecoverableStaleAmount()).to.equal(await treasury.distributionPool());
@@ -357,8 +357,8 @@ describe("PBMRebateTreasury Stale Recovery & Timer Checks", function () {
         "underlying transaction reverted"
       );
 
-      // Fast forward 4 more days -> proposal expired
-      await ethers.provider.send("evm_increaseTime", [4 * 24 * 60 * 60]);
+      // Fast forward 8 more days -> 7-day proposal expired (D-01)
+      await ethers.provider.send("evm_increaseTime", [8 * 24 * 60 * 60]);
       await ethers.provider.send("evm_mine", []);
 
       // Now it should succeed

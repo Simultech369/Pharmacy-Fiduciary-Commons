@@ -30,6 +30,8 @@ contract PatientFundFuzzHandler {
 
     bool public underfundedDebtDecreased;
     bool public zeroVoteCouncilLeakDetected;
+    uint256 public cumulativeFreshCouncilContributed;
+    uint256 public cumulativeCouncilRefunded;
 
     mapping(uint256 => uint256) public lastObservedRoundDeficit;
 
@@ -76,6 +78,7 @@ contract PatientFundFuzzHandler {
         token.approve(address(pb), freshAmount);
         vm.prank(council);
         try pb.startRound(freshAmount) {
+            cumulativeFreshCouncilContributed += freshAmount;
             uint256 nextRound = pb.currentRound();
             vm.prank(council);
             pb.registerProject(nextRound, "Community Insulin Access", projectRecipientA);
@@ -97,6 +100,32 @@ contract PatientFundFuzzHandler {
         token.transfer(address(pb), amount);
         pb.refreshSolvencyDebt();
         _recordRoundDeficitMonotonic(pb.currentRound());
+    }
+
+    function actTopUpSolvency(uint96 rawAmount) external {
+        uint256 amount = (uint256(rawAmount) % 10_000 ether) + 1 ether;
+        if (token.balanceOf(council) < amount) return;
+
+        vm.prank(council);
+        token.approve(address(pb), amount);
+        vm.prank(council);
+        try pb.topUpSolvency(amount, pb.currentRound()) {
+            _recordRoundDeficitMonotonic(pb.currentRound());
+        } catch {}
+    }
+
+    function actClaimSubordinatedCouncilRefund() external {
+        uint256 beforeBal = token.balanceOf(council);
+        vm.prank(council);
+        try pb.claimSubordinatedCouncilRefund() {
+            uint256 afterBal = token.balanceOf(council);
+            if (afterBal > beforeBal) {
+                cumulativeCouncilRefunded += (afterBal - beforeBal);
+            }
+            if (cumulativeCouncilRefunded > cumulativeFreshCouncilContributed) {
+                zeroVoteCouncilLeakDetected = true;
+            }
+        } catch {}
     }
 
     function actCastVotes(uint8 voteMask) external {
@@ -147,14 +176,15 @@ contract PatientFundFuzzHandler {
         try pb.finalizeRound(roundId) {
             uint256 councilAfter = token.balanceOf(council);
             uint256 refundedCouncil = councilAfter >= councilBefore ? councilAfter - councilBefore : 0;
-            if (refundedCouncil > freshMatchingPool) {
+            cumulativeCouncilRefunded += refundedCouncil;
+            if (refundedCouncil > freshMatchingPool || cumulativeCouncilRefunded > cumulativeFreshCouncilContributed) {
                 zeroVoteCouncilLeakDetected = true;
             }
             _recordRoundDeficitMonotonic(roundId);
         } catch {}
     }
 
-    function actClaimOrReclaim(uint8 roundSeed, uint8 projectSeed, bool reclaimAfterGrace) external {
+    function actClaimOrReclaim(uint8 roundSeed, uint8 projectSeed, bool reclaimAfterGrace, bool partialMode) external {
         uint256 maxRound = pb.currentRound();
         if (maxRound == 0) return;
 
@@ -171,6 +201,10 @@ contract PatientFundFuzzHandler {
             try pb.reclaimUnclaimedMatchShare(roundId, projectId) {
                 _recordRoundDeficitMonotonic(roundId);
             } catch {}
+        } else if (partialMode) {
+            try pb.claimMatchSharePartial(roundId, projectId) {
+                _recordRoundDeficitMonotonic(roundId);
+            } catch {}
         } else {
             try pb.claimMatchShare(roundId, projectId) {
                 _recordRoundDeficitMonotonic(roundId);
@@ -182,8 +216,8 @@ contract PatientFundFuzzHandler {
 /**
  * @title PatientFundInvariants
  * @notice Stateful property invariant tests for PatientFundParticipatoryBudgeting.
- *         Verifies balance reserves, solvency debt non-negativity, and zero-vote
- *         patient-fund sink retention under Foundry invariant fuzzing.
+ *         Verifies balance reserves, solvency debt non-negativity, senior patient-liquidity
+ *         isolation from subordinated council refunds, and zero-vote patient-fund retention.
  */
 contract PatientFundInvariants {
     PatientFundParticipatoryBudgeting public pb;
@@ -239,22 +273,30 @@ contract PatientFundInvariants {
         require(pb.totalDebt() == pb.currentSolvencyShortfall(), "Synced debt diverges from shortfall");
     }
 
-    // Invariant 2: Contract balance plus recorded solvency debt covers all unclaimed shares and active obligations
+    // Invariant 2: Patient-available balance plus recorded solvency debt covers all senior obligations
     function invariant_balance_covers_shares_or_debt() public view {
-        uint256 contractBalance = token.balanceOf(address(pb));
+        uint256 rawBalance = token.balanceOf(address(pb));
+        uint256 subClaimable = pb.claimableSubordinatedRefund();
+        uint256 patientAvailable = rawBalance > subClaimable ? rawBalance - subClaimable : 0;
         uint256 recordedDebt = pb.totalDebt();
+        require(subClaimable <= pb.subordinatedCouncilRefund(), "Claimable exceeds total subordinated");
         require(
-            contractBalance + recordedDebt >= pb.totalUnclaimedShares(),
-            "Balance + debt below unclaimed shares"
+            patientAvailable + recordedDebt >= pb.totalUnclaimedShares(),
+            "Patient balance + debt below unclaimed shares"
         );
         require(
-            contractBalance + recordedDebt >= pb.requiredSolvencyBalance(),
-            "Balance + debt below required solvency balance"
+            patientAvailable + recordedDebt >= pb.requiredSolvencyBalance(),
+            "Patient balance + debt below required solvency balance"
         );
     }
 
-    // Invariant 3: Recycled and externally routed patient funds never leak to council on zero-vote or dust refunds
+    // Invariant 3: Recycled and externally routed patient funds never leak to council (including subordinated claims)
     function invariant_zero_vote_recycled_funds_stay_in_sink() public view {
         require(!handler.zeroVoteCouncilLeakDetected(), "Council refund exceeded fresh contribution");
+        require(
+            handler.cumulativeCouncilRefunded() + pb.subordinatedCouncilRefund()
+                <= handler.cumulativeFreshCouncilContributed(),
+            "Council refunded + subordinated exceeds cumulative fresh pool"
+        );
     }
 }

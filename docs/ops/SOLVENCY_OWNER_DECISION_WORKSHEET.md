@@ -1,56 +1,25 @@
 # Solvency Owner Decision Worksheet
 
-Status: draft worksheet. Owner working selections captured for SD-01 through SD-06 as deferrals. This captures authority, uncertainty, and deferral. It is not implementation authorization.
+Status: **Accepted Prototype v1 (`2026-12-02`) — Subject to Adjustment After Community Research & Input.**
+All nine solvency items (`SD-01` through `SD-09`, corresponding to `D-07`) have been pushed forward into the active `PatientFundParticipatoryBudgeting` prototype per owner instruction (`2026-12-02`) with explicit understanding that parameters and priority mechanics remain adjustable following community pharmacy and patient-governance research.
 
-Base checkpoint: `266016c83d544f86dbb67a49240356852e0498b4` (`Queue patient fund solvency debt`)
+Base checkpoint: `266016c83d544f86dbb67a49240356852e0498b4` → superseded by `2026-12-02` Prototype v1 (`SD-01`–`SD-09` + `D-01`–`D-08`).
 
-Default when uncertain: `DEFER / DO NOT IMPLEMENT YET`.
+## Decision Records (`SD-01` – `SD-09`)
 
-Use this file to avoid turning Codex, Codex 5.6, open-source reviewers, existing tests, or current checkpoint behavior into governance authority.
+| ID | Question | Implemented Prototype v1 Behavior | Accepted Selection | Decision-Maker | Date | Scope / Community Adjustment Notes |
+|---|---|---|---|---|---|---|
+| SD-01 | Claimant priority under scarce liquidity | Senior-round ordering (`seniorUnclaimedRound` blocks newer rounds from jumping ahead while `currentSolvencyShortfall() > 0`) + opt-in partial liquidity claim (`claimMatchSharePartial`) alongside full `claimMatchShare`. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Prevents later rounds from draining scarce liquidity ahead of earlier unpaid community winners and avoids stranding senior winners at `0` when partial liquidity exists. |
+| SD-02 | Council refund priority | **Patients First**: `totalUnclaimedShares + recycledMatchingPool` are strictly senior; council fresh/dust refunds only execute out of surplus above 100% of senior patient obligations. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Eliminates council liquidity drain ahead of unpaid community project shares (`D-07`). |
+| SD-03 | Unpaid council refund treatment | Unpaid fresh/dust council refunds are recorded in junior `subordinatedCouncilRefund` (`CouncilRefundSubordinated`) and payable via `claimSubordinatedCouncilRefund()` ONLY after explicit `topUpSolvency` cures 100% of senior patient shortfall (never from passive patient-fund inflows). | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Preserves honest accounting without inflating patient shortfall or allowing council claims against passive `PBMRebateTreasury` patient inflows. |
+| SD-04 | Reclaim timing during insolvency | **Tolled + 90-Day Funded Window**: `reclaimUnclaimedMatchShare` reverts (`ReclaimTolledWhileInsolvent`) while a share is unpayable, and measures the 90-day grace window from `max(finalizedAt, lastFullSolvencyTimestamp)`. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Guarantees community projects receive a full 90-day funded claim window before council can recycle unclaimed shares (`D-07`). |
+| SD-05 | New rounds while underbacked | Lifecycle liveness preserved by default (`maxShortfallForNewRound = type(uint256).max`), emitting `UnderbackedRoundStarted(roundId, priorShortfall)` with council-configurable `setMaxShortfallForNewRound(ceiling)`. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Prevents 1-wei griefing freezes while exposing explicit telemetry and allowing governance to set a hard shortfall ceiling after community input. |
+| SD-06 | Debt/shortfall terminology | Retains `totalDebt` / `roundDeficit` / `DebtQueued` / `DebtSettled` for ABI continuity AND adds explicit `totalObservedShortfall()`, `roundObservedShortfallIncrease(roundId)`, `ShortfallObserved`, and `ShortfallReduced`. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Zero breaking ABI churn while providing unambiguous shortfall-named views and events. |
+| SD-07 | `DebtSettled` meaning | `ShortfallReduced(roundId, delta, newShortfall, causalTopUp)` explicitly distinguishes verified `topUpSolvency` funding (`causalTopUp == true`) from non-funding shortfall reductions (`causalTopUp == false`). | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Docs and indexers must only treat `causalTopUp == true` (or verified payout) as funding rather than generic obligation cancellation. |
+| SD-08 | `previewFinalize()` semantics | Keeps `previewFinalize` / `dryRunFinalize` tuple compatibility (`isSufficient` includes `recycledMatchingPool`) AND adds `previewFinalizeDetailed` separating `canFinalizeWithoutRevert`, `isFullyBackedPreFinalize`, `postFinalizePatientShortfall`, and subordinated council refund splits. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Gives operators and dashboards exact visibility into non-reverting finalization vs. backing sufficiency. |
+| SD-09 | Top-up and refresh operations | Adds receive-delta-guarded `topUpSolvency(amount, roundId)` (curing senior patient shortfall first, then unlocking junior subordinated council refunds) alongside permissionless `refreshSolvencyDebt()` for passive transfers. | `ACCEPT (PROTOTYPE V1 — COMMUNITY ADJUSTABLE)` | Owner | 2026-12-02 | Validated against local mock-token & fee-on-transfer suites; no autonomous off-chain bots enabled. |
 
-## How To Answer
+## Prototype Governance Posture
 
-For each question, choose one:
-
-- `ACCEPT`: select a specific option, with decision-maker, date, and scope.
-- `DEFER / DO NOT IMPLEMENT YET`: no current authority or confidence to choose.
-- `DISCLOSE CURRENT PROTOTYPE LIMITATION ONLY`: keep current behavior for now, but document it as non-final and do not extend it.
-
-An answer like "not sure", "above my paygrade", or "leave it for governance" maps to `DEFER / DO NOT IMPLEMENT YET`.
-
-## Decision Records
-
-| ID | Question | Current Characterized Behavior | Suggested Interim Status | Accepted Selection | Decision-Maker | Date | Scope / Notes |
-|---|---|---|---|---|---|---|---|
-| SD-01 | Claimant priority under scarce liquidity | Full-only claims; first successful payable transaction wins available liquidity. | `DEFER / DO NOT IMPLEMENT YET` | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Do not implement queues, partial claims, or pro-rata distribution. |
-| SD-02 | Council refund priority | Available-balance refunds can send liquidity to council while project claims remain outstanding. | `DEFER / DO NOT IMPLEMENT YET` | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Do not add or rely on refund-priority behavior. |
-| SD-03 | Unpaid council refund treatment | Unpaid portion may disappear as an obligation rather than become a payable. | `DEFER / DO NOT IMPLEMENT YET` | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Unpaid refunds remain untracked. |
-| SD-04 | Reclaim timing during insolvency | Fixed reclaim clock can continue while a share is not payable. | `DEFER / DO NOT IMPLEMENT YET` | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Do not add tolling or minimum funded window logic. |
-| SD-05 | New rounds while underbacked | Lifecycle can continue while shortfall exists. | `DEFER / DO NOT IMPLEMENT YET`; disclose current prototype limitation only | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Do not add, remove, recommend, or rely on start-round permissions or restrictions. |
-| SD-06 | Debt/shortfall terminology | `totalDebt` and events are cached observed shortfall deltas, not a causal ledger. | `DEFER / DO NOT IMPLEMENT YET` for ABI changes | `DEFER / DO NOT IMPLEMENT YET` | Owner | 2026-07-20 | Antigravity's recommended implementation/disclosure moves are not accepted yet. Do not perform any terminology renaming or documentation disclosure changes. |
-| SD-07 | `DebtSettled` meaning | Cached shortfall decrease, regardless of cause. | `DISCLOSE CURRENT PROTOTYPE LIMITATION ONLY` |  |  |  | Do not describe as repayment/funding without path-specific proof. |
-| SD-08 | `previewFinalize()` semantics | `isSufficient == false` can coexist with successful finalization. | `DISCLOSE CURRENT PROTOTYPE LIMITATION ONLY` |  |  |  | Dashboard/docs must not treat false as finalization revert. |
-| SD-09 | Top-up and refresh operations | Direct transfer changes live balance; refresh syncs cached shortfall. | `DEFER / DO NOT IMPLEMENT YET` for operational automation |  |  |  | Only local mock-token tests after explicit validation approval. |
-
-## Questions Worth Asking Later
-
-These are not blocking questions for Codex right now. They become useful only when someone with authority is ready to choose policy.
-
-1. Who should be protected first when funds are short: earlier winners, all winners pro-rata, fastest claimants, or another class?
-2. Should council ever receive refunds while a project share cannot be paid?
-3. If the contract was insolvent for the whole claim period, should a project still lose its claim after 90 days?
-4. Should the public interface use "debt" language, "shortfall" language, or both with explicit definitions?
-5. Should new rounds continue indefinitely while shortfall exists, or should there be a warning, ceiling, or governance pause?
-
-## Current Non-Decision
-
-No further solvency implementation is authorized from this worksheet. The current planning posture is:
-
-- preserve the committed lifecycle-liveness checkpoint as characterization evidence;
-- do not encode payment priority;
-- do not encode refund priority;
-- do not encode reclaim tolling;
-- do not automate recovery;
-- do not implement dashboard warnings or new disclosure commitments for SD-01 through SD-06;
-- do not publish private review context;
-- wait for explicit owner/governance and implementation authorization before Antigravity codes.
+1. **Implemented, Not Ossified**: All `SD-01`–`SD-09` protections are live in `contracts/PatientFundParticipatoryBudgeting.sol` so the prototype defaults to *Patients First* fiduciary safety rather than leaving known council-priority or reclaim-clock gaps open.
+2. **Community Research Loop**: Claimant ordering within a round (e.g., pro-rata vs. partial pull), shortfall ceilings (`maxShortfallForNewRound`), and grace-window durations remain open to refinement with independent pharmacy co-ops and patient-fund participants prior to mainnet deployment.

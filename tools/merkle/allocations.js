@@ -7,7 +7,7 @@ const { ethers } = require("ethers");
 function usage() {
   // Intentionally short; this is internal tooling.
   console.log(
-    "Usage: node tools/merkle/allocations.js --in <allocations.json> [--out <merkle.json>]"
+    "Usage: node tools/merkle/allocations.js --in <allocations.json> [--out <merkle.json>] [--aggregate-by-coop] [--tranche-size <wei>]"
   );
 }
 
@@ -90,38 +90,125 @@ function processProof(leaf, proof) {
   return computed;
 }
 
-function parseArgs(argv) {
-  const args = { inFile: null, outFile: null };
+/**
+ * D-03 (Hybrid A): Aggregates member pharmacy allocations under shared co-op Safe addresses
+ * when entries specify `coopAddress`, hiding individual member dispenses inside co-op totals.
+ */
+function aggregateByCoop(entries) {
+  const grouped = new Map();
+  const passthrough = [];
 
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--in") args.inFile = argv[i + 1];
-    if (arg === "--out") args.outFile = argv[i + 1];
-  }
+  entries.forEach((entry, index) => {
+    const grossAmount = asBigInt(entry.grossAmount, `entries[${index}].grossAmount`);
+    const eligibleCap = asBigInt(entry.eligibleCap, `entries[${index}].eligibleCap`);
+    if (entry.coopAddress) {
+      const coop = normalizeAddress(entry.coopAddress, `entries[${index}].coopAddress`);
+      const prev = grouped.get(coop) || {
+        pharmacy: coop,
+        grossAmount: 0n,
+        eligibleCap: 0n,
+        memberCount: 0,
+        trancheClaimants: [],
+      };
+      prev.grossAmount += grossAmount;
+      prev.eligibleCap += eligibleCap;
+      prev.memberCount += 1;
+      if (Array.isArray(entry.trancheClaimants)) {
+        prev.trancheClaimants.push(...entry.trancheClaimants);
+      }
+      grouped.set(coop, prev);
+    } else {
+      passthrough.push({
+        ...entry,
+        pharmacy: normalizeAddress(entry.pharmacy, `entries[${index}].pharmacy`),
+        grossAmount,
+        eligibleCap,
+      });
+    }
+  });
 
-  return args;
+  return [...grouped.values(), ...passthrough];
 }
 
-async function main() {
-  const { inFile, outFile } = parseArgs(process.argv.slice(2));
-  if (!inFile) {
-    usage();
-    process.exitCode = 2;
-    return;
+/**
+ * D-03 (Hybrid A + C): Splits allocations into uniform fixed-denomination Merkle leaves
+ * (`grossAmount == trancheSize`, `eligibleCap == trancheSize`) bound to distinct ephemeral
+ * claimant addresses (`trancheClaimants`), returning sub-tranche remainders for carry-over
+ * so on-chain leaf amounts reveal zero volume correlation across pharmacies.
+ */
+function splitFixedTranches(entries, trancheSizeInput) {
+  const trancheSize = asBigInt(trancheSizeInput, "trancheSize");
+  if (trancheSize <= 0n) {
+    throw new Error("trancheSize must be > 0");
   }
 
-  const inputPath = path.resolve(process.cwd(), inFile);
-  const raw = readJson(inputPath);
-  const entries = Array.isArray(raw) ? raw : raw?.entries;
-  if (!Array.isArray(entries)) {
+  const trancheEntries = [];
+  const carryRemainders = [];
+  const seenClaimants = new Set();
+
+  entries.forEach((entry, index) => {
+    const baseLabel = entry.pharmacy || `entries[${index}]`;
+    const grossAmount = asBigInt(entry.grossAmount, `${baseLabel}.grossAmount`);
+    const trancheCount = Number(grossAmount / trancheSize);
+    const remainder = grossAmount % trancheSize;
+
+    const claimants = Array.isArray(entry.trancheClaimants)
+      ? entry.trancheClaimants
+      : trancheCount === 1 && entry.pharmacy
+        ? [entry.pharmacy]
+        : [];
+
+    if (claimants.length < trancheCount) {
+      throw new Error(
+        `${baseLabel} requires ${trancheCount} trancheClaimants for fixed trancheSize ${trancheSize}, got ${claimants.length}`
+      );
+    }
+
+    for (let k = 0; k < trancheCount; k += 1) {
+      const claimant = normalizeAddress(
+        claimants[k],
+        `${baseLabel}.trancheClaimants[${k}]`
+      );
+      if (seenClaimants.has(claimant)) {
+        throw new Error(`Duplicate tranche claimant address ${claimant}`);
+      }
+      seenClaimants.add(claimant);
+      trancheEntries.push({
+        pharmacy: claimant,
+        grossAmount: trancheSize,
+        eligibleCap: trancheSize,
+      });
+    }
+
+    if (remainder > 0n) {
+      carryRemainders.push({
+        pharmacy: entry.pharmacy ? normalizeAddress(entry.pharmacy, `${baseLabel}.pharmacy`) : null,
+        remainderGrossAmount: remainder.toString(),
+      });
+    }
+  });
+
+  return { trancheEntries, carryRemainders };
+}
+
+function buildAllocationMerklePackage(rawEntries, options = {}) {
+  if (!Array.isArray(rawEntries)) {
     throw new Error("Input must be an array or an object with an 'entries' array.");
   }
 
-  const normalized = entries.map((entry, index) => {
+  let working = options.aggregateCoop ? aggregateByCoop(rawEntries) : rawEntries;
+  let carryRemainders = [];
+
+  if (options.trancheSize !== undefined && options.trancheSize !== null) {
+    const split = splitFixedTranches(working, options.trancheSize);
+    working = split.trancheEntries;
+    carryRemainders = split.carryRemainders;
+  }
+
+  const normalized = working.map((entry, index) => {
     const pharmacy = normalizeAddress(entry.pharmacy, `entries[${index}].pharmacy`);
     const grossAmount = asBigInt(entry.grossAmount, `entries[${index}].grossAmount`);
     const eligibleCap = asBigInt(entry.eligibleCap, `entries[${index}].eligibleCap`);
-
     return { pharmacy, grossAmount, eligibleCap };
   });
 
@@ -160,6 +247,46 @@ async function main() {
     entries: outputEntries,
   };
 
+  if (options.trancheSize !== undefined && options.trancheSize !== null) {
+    out.trancheSize = asBigInt(options.trancheSize, "trancheSize").toString();
+    out.carryRemainders = carryRemainders;
+  }
+
+  return out;
+}
+
+function parseArgs(argv) {
+  const args = {
+    inFile: null,
+    outFile: null,
+    aggregateCoop: false,
+    trancheSize: null,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--in") args.inFile = argv[i + 1];
+    if (arg === "--out") args.outFile = argv[i + 1];
+    if (arg === "--aggregate-by-coop") args.aggregateCoop = true;
+    if (arg === "--tranche-size") args.trancheSize = argv[i + 1];
+  }
+
+  return args;
+}
+
+async function main() {
+  const { inFile, outFile, aggregateCoop, trancheSize } = parseArgs(process.argv.slice(2));
+  if (!inFile) {
+    usage();
+    process.exitCode = 2;
+    return;
+  }
+
+  const inputPath = path.resolve(process.cwd(), inFile);
+  const raw = readJson(inputPath);
+  const entries = Array.isArray(raw) ? raw : raw?.entries;
+  const out = buildAllocationMerklePackage(entries, { aggregateCoop, trancheSize });
+
   const json = JSON.stringify(out, null, 2);
   if (outFile) {
     const outPath = path.resolve(process.cwd(), outFile);
@@ -170,8 +297,20 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}
 
+module.exports = {
+  hashLeaf,
+  hashPairOZ,
+  buildTree,
+  buildProof,
+  processProof,
+  aggregateByCoop,
+  splitFixedTranches,
+  buildAllocationMerklePackage,
+};

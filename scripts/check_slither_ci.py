@@ -22,10 +22,8 @@ REPORT_PATH = os.path.join(ROOT_DIR, "cache", "slither-ci-report.json")
 # Format: (impact, check, contract_name, element_name)
 TRIAGED_HIGH_MEDIUM = {
     ("High", "arbitrary-send-eth", "PBMRebateTreasury", "sweepETH"),
-    ("High", "reentrancy-balance", "PBMRebateTreasury", "depositRebate"),
-    ("High", "reentrancy-balance", "PBMRebateTreasury", "fundExclusionRemediation"),
-    ("High", "reentrancy-balance", "PatientFundParticipatoryBudgeting", "_startRound"),
-    ("Medium", "reentrancy-no-eth", "PatientFundParticipatoryBudgeting", "_startRound"),
+    ("High", "reentrancy-balance", "PBMRebateTreasury", "_pullExactTokens"),
+    ("High", "reentrancy-balance", "PatientFundParticipatoryBudgeting", "_pullExactMatchingTokens"),
     ("Medium", "incorrect-equality", "PBMRebateTreasury", "recallEligible"),
     ("Medium", "incorrect-equality", "PBMRebateTreasury", "sweepETH"),
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "_startRound"),

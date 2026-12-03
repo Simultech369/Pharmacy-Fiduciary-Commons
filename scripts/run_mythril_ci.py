@@ -24,6 +24,7 @@ OUT_DIR = os.path.join(ROOT_DIR, "cache", "mythril")
 
 CORE_CONTRACTS = [
     ("PBMRebateTreasury", "artifacts/contracts/PBMRebateTreasury.sol/PBMRebateTreasury.json"),
+    ("TreasuryVerifier", "artifacts/contracts/libraries/TreasuryVerifier.sol/TreasuryVerifier.json"),
     (
         "PatientFundParticipatoryBudgeting",
         "artifacts/contracts/PatientFundParticipatoryBudgeting.sol/PatientFundParticipatoryBudgeting.json",

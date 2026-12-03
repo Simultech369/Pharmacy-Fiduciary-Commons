@@ -285,7 +285,7 @@ describe("PBMRebateTreasury security baseline", function () {
     await usdcTreasury.connect(council2).confirmRoot(0);
     await usdcTreasury.connect(pharmacy).claim(gross, gross, []);
 
-    await ethers.provider.send("evm_increaseTime", [24 * 60 * 60]);
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60]);
     await ethers.provider.send("evm_mine", []);
     await usdcTreasury.connect(council).finalizeEpoch();
 
@@ -300,7 +300,7 @@ describe("PBMRebateTreasury security baseline", function () {
     await publishSingleLeafRoot(gross, gross);
     await treasury.connect(council2).confirmRoot(0);
 
-    await ethers.provider.send("evm_increaseTime", [24 * 60 * 60 + 1]);
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
 
     await expectRevert(
@@ -313,7 +313,7 @@ describe("PBMRebateTreasury security baseline", function () {
       "RecallDelayNotElapsed"
     );
 
-    await ethers.provider.send("evm_increaseTime", [29 * 24 * 60 * 60 + 1]);
+    await ethers.provider.send("evm_increaseTime", [27 * 24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
 
     await treasury.connect(council).finalizeStaleEpochForRecall();
@@ -399,7 +399,7 @@ describe("PBMRebateTreasury security baseline", function () {
     await ethers.provider.send("evm_increaseTime", [180 * 24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
 
-    // Propose a root (proposedAt is block.timestamp, active for 3 days)
+    // Propose a root (proposedAt is block.timestamp, active for 7 days per D-01)
     const gross = toWei("100");
     await publishSingleLeafRoot(gross, gross);
 
@@ -412,8 +412,8 @@ describe("PBMRebateTreasury security baseline", function () {
       "underlying transaction reverted"
     );
 
-    // Fast forward 3 more days + 1 second (pending root expires)
-    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60 + 1]);
+    // Fast forward 7 more days + 1 second (pending root expires)
+    await ethers.provider.send("evm_increaseTime", [7 * 24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
 
     // Recovery should now succeed because the pending root is expired
@@ -544,6 +544,8 @@ describe("PBMRebateTreasury security baseline", function () {
     const pharmacyBefore = await token.balanceOf(pharmacy.address);
 
     await treasury.connect(pharmacy).claim(gross, gross, []);
+    expect(await treasury.accruedPatientFund()).to.equal(toWei("10"));
+    await treasury.withdrawPatientFund();
 
     const patientAfter = await token.balanceOf(patientFund.address);
     const pharmacyAfter = await token.balanceOf(pharmacy.address);
@@ -586,6 +588,9 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await reentrantToken.observedPharmacyClaimed()).to.equal(gross);
     await expectGuardedReentrantAttemptsBlocked(reentrantToken);
 
+    expect(await reentrantTreasury.accruedPatientFund()).to.equal(toWei("10"));
+    await reentrantToken.configureAttack(0, ethers.ZeroAddress, false);
+    await reentrantTreasury.withdrawPatientFund();
     expect(await reentrantToken.balanceOf(patientFund.address) - patientBefore).to.equal(toWei("10"));
     expect(await reentrantToken.balanceOf(pharmacy.address) - pharmacyBefore).to.equal(toWei("90"));
     expect(await reentrantTreasury.hasClaimed(0, pharmacy.address)).to.be.true;
@@ -622,6 +627,8 @@ describe("PBMRebateTreasury security baseline", function () {
     const pharmacyBeforeClaim = await token.balanceOf(pharmacy.address);
 
     await treasury.connect(pharmacy).claim(claimAmount, claimAmount, proofA);
+    expect(await treasury.accruedPatientFund()).to.equal(toWei("15"));
+    await treasury.withdrawPatientFund();
 
     expect(await token.balanceOf(patientFund.address) - patientBeforeClaim).to.equal(toWei("15"));
     expect(await token.balanceOf(pharmacy.address) - pharmacyBeforeClaim).to.equal(toWei("85"));
@@ -635,6 +642,8 @@ describe("PBMRebateTreasury security baseline", function () {
       0,
       evidenceHash("patient-bp-resolve-dispute")
     );
+    expect(await treasury.accruedPatientFund()).to.equal(toWei("9"));
+    await treasury.withdrawPatientFund();
 
     expect(await token.balanceOf(patientFund.address) - patientBeforeResolve).to.equal(toWei("9"));
     expect(await token.balanceOf(attacker.address) - attackerBeforeResolve).to.equal(toWei("51"));
@@ -740,7 +749,7 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await treasury.epochEscrow(0)).to.equal(unclaimed);
     expect(await treasury.flaggedAmount(0, pharmacy.address)).to.equal(disputed);
 
-    await ethers.provider.send("evm_increaseTime", [24 * 60 * 60]);
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60]);
     await ethers.provider.send("evm_mine", []);
     await treasury.connect(council).finalizeEpoch();
 
@@ -853,14 +862,13 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await treasury.isExclusionDispute(0, attacker.address)).to.be.false;
     expect(await treasury.hasClaimed(0, attacker.address)).to.be.false;
 
-    // Verify they can flag it again since hasClaimed was reset to false
-    await treasury.connect(attacker).flagExclusion(0, toWei("50"), evidenceHash("exclusion-attacker-retry"));
-    expect(await treasury.hasClaimed(0, attacker.address)).to.be.true;
-    // Dismiss again to clean up
-    await treasury.connect(council).resolveClaim(0, attacker.address, 2, evidenceHash("dismiss-attacker-retry"));
-    expect(await treasury.hasClaimed(0, attacker.address)).to.be.false;
+    // D-05 / Anti-Spam #1: Re-flagging after DISMISS in the same epoch is blocked
+    await expectRevert(
+      treasury.connect(attacker).flagExclusion(0, toWei("50"), evidenceHash("exclusion-attacker-retry")),
+      "DisputeAlreadyUsedInEpoch"
+    );
 
-    // 3. Flag exclusion again; council cannot pay it without independent approval.
+    // 3. Another pharmacy flags exclusion; council cannot pay it without independent approval.
     await treasury.connect(depositor).flagExclusion(0, toWei("50"), evidenceHash("exclusion-depositor"));
     await expectRevert(
       treasury.connect(council).resolveClaim(0, depositor.address, 0, evidenceHash("release-without-approval")),
@@ -896,6 +904,7 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await token.balanceOf(await treasury.getAddress())).to.equal(
       (await treasury.distributionPool()) +
       (await treasury.governanceReserve()) +
+      (await treasury.accruedPatientFund()) +
       (await treasury.epochEscrow(0))
     );
     expect(await treasury.exclusionApproved(0, depositor.address)).to.be.false;
@@ -1202,7 +1211,7 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await treasury.flaggedAmount(0, pharmacy.address)).to.equal(amtA);
 
     // 4. Finalize epoch 0
-    const minDuration = 24 * 60 * 60; // 1 day
+    const minDuration = 3 * 24 * 60 * 60; // 3 days (D-01)
     await ethers.provider.send("evm_increaseTime", [minDuration]);
     await ethers.provider.send("evm_mine", []);
 
@@ -1300,6 +1309,7 @@ describe("PBMRebateTreasury security baseline", function () {
       const distPool = await treasury.distributionPool();
       const govRes = await treasury.governanceReserve();
       const exclRes = await treasury.exclusionRemediationReserve();
+      const accruedPf = await treasury.accruedPatientFund();
 
       let totalEscrow = 0n;
       let totalFlaggedNorm = 0n;
@@ -1320,7 +1330,7 @@ describe("PBMRebateTreasury security baseline", function () {
         }
       }
 
-      const expectedBalance = distPool + govRes + exclRes + totalEscrow + totalFlaggedNorm;
+      const expectedBalance = distPool + govRes + exclRes + accruedPf + totalEscrow + totalFlaggedNorm;
       expect(contractBalance).to.equal(expectedBalance);
 
       // Verify on-chain solvencyCheck() view returns accurate solvency state
@@ -1382,7 +1392,7 @@ describe("PBMRebateTreasury security baseline", function () {
     await checkInvariant([0n]);
 
     // 9. Finalize Epoch 0 and move to Epoch 1
-    await ethers.provider.send("evm_increaseTime", [24 * 60 * 60]);
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60]);
     await ethers.provider.send("evm_mine", []);
     await treasury.connect(council).finalizeEpoch();
     await checkInvariant([0n, 1n]);
@@ -1557,7 +1567,7 @@ describe("PBMRebateTreasury security baseline", function () {
       expect(acc.flaggedExclusion).to.equal(0n);
 
       // Finalize epoch 0
-      const minDuration = 24 * 60 * 60; // 1 day
+      const minDuration = 3 * 24 * 60 * 60; // 1 day
       await ethers.provider.send("evm_increaseTime", [minDuration]);
       await ethers.provider.send("evm_mine", []);
       await treasury.connect(council).finalizeEpoch();
@@ -1740,7 +1750,8 @@ describe("PBMRebateTreasury security baseline", function () {
             const pharm = pharmacies[pIdx];
             const hasCl = await treasury.hasClaimed(activeEpoch, pharm.address);
             const flAmount = await treasury.flaggedAmount(activeEpoch, pharm.address);
-            if (!hasCl && flAmount === 0n) {
+            const dispUsed = await treasury.disputeUsedInEpoch(activeEpoch, pharm.address);
+            if (!hasCl && flAmount === 0n && !dispUsed) {
               const dailyCap = await treasury.dailyVolumeCap();
               const epochVol = await treasury.epochVolume();
               if (epochVol + allocation <= dailyCap) {
@@ -1762,7 +1773,8 @@ describe("PBMRebateTreasury security baseline", function () {
             const pharm = pharmacies[pIdx];
             const hasCl = await treasury.hasClaimed(activeEpoch, pharm.address);
             const flAmount = await treasury.flaggedAmount(activeEpoch, pharm.address);
-            if (!hasCl && flAmount === 0n) {
+            const dispUsed = await treasury.disputeUsedInEpoch(activeEpoch, pharm.address);
+            if (!hasCl && flAmount === 0n && !dispUsed) {
               await treasury.connect(pharm).flagExclusion(activeEpoch, allocation, evidenceHash(`fuzzer-exclusion-${step}-${pIdx}`));
               expectedFlaggedExclusion += allocation;
               if (!activeDisputes[Number(activeEpoch)]) activeDisputes[Number(activeEpoch)] = {};
@@ -1814,7 +1826,7 @@ describe("PBMRebateTreasury security baseline", function () {
             break;
           }
           case "FINALIZE_EPOCH": {
-            await ethers.provider.send("evm_increaseTime", [24 * 60 * 60 + 1]);
+            await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60 + 1]);
             await ethers.provider.send("evm_mine", []);
             const minVol = await treasury.minimumEpochVolume();
             const currentVol = await treasury.epochVolume();
@@ -1864,10 +1876,11 @@ describe("PBMRebateTreasury security baseline", function () {
         const distPool = await treasury.distributionPool();
         const govRes = await treasury.governanceReserve();
         const exclRes = await treasury.exclusionRemediationReserve();
+        const accruedPf = await treasury.accruedPatientFund();
 
         const contractEscrowsAndFlags = actualEscrowed + actualFlaggedNormal;
 
-        const expectedBalance = distPool + govRes + exclRes + contractEscrowsAndFlags;
+        const expectedBalance = distPool + govRes + exclRes + accruedPf + contractEscrowsAndFlags;
         expect(contractBalance).to.equal(expectedBalance, `Step ${step}: overall balance invariant broken`);
 
         // Assert solvencyCheck() view agrees

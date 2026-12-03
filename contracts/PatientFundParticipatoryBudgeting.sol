@@ -81,6 +81,11 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     uint256 public recycledMatchingPool;
     uint256 public totalUnclaimedShares;
     uint256 public totalDebt;
+    uint256 public subordinatedCouncilRefund;
+    uint256 public claimableSubordinatedRefund;
+    uint256 public lastFullSolvencyTimestamp;
+    uint256 public seniorUnclaimedRound = 1;
+    uint256 public maxShortfallForNewRound = type(uint256).max;
 
     // roundId -> Round details
     mapping(uint256 => Round) public rounds;
@@ -105,6 +110,9 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
     // roundId => projectId => matching share amount
     mapping(uint256 => mapping(uint256 => uint256)) public roundProjectShares;
+
+    // roundId => remaining unclaimed shares in that round (for senior-round priority)
+    mapping(uint256 => uint256) public roundUnclaimedTotal;
 
     // roundId => cumulative solvency shortfall first observed during round actions
     mapping(uint256 => uint256) public roundDeficit;
@@ -133,6 +141,8 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     // =========================================================
     event TrustedCredentialIssuerUpdated(address indexed issuer, bool status);
     event RoundStarted(uint256 indexed roundId, uint256 matchingPool);
+    event UnderbackedRoundStarted(uint256 indexed roundId, uint256 priorShortfall);
+    event MaxShortfallForNewRoundUpdated(uint256 newCeiling);
     event RoundFinalized(uint256 indexed roundId, uint256 totalWeight);
     event ProjectRegistered(uint256 indexed roundId, uint256 indexed projectId, string title, address recipient);
     event VoterRegistered(uint256 indexed roundId, address indexed voter, bool status);
@@ -146,6 +156,13 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     event MockZKRegistrationUsed(uint256 indexed roundId, bytes32 indexed nullifier);
     event VoteCast(uint256 indexed roundId, uint256 indexed projectId, address indexed voter);
     event MatchDistributed(uint256 indexed roundId, uint256 indexed projectId, address indexed recipient, uint256 amount);
+    event PartialMatchClaimed(
+        uint256 indexed roundId,
+        uint256 indexed projectId,
+        address indexed recipient,
+        uint256 paidAmount,
+        uint256 remainingShare
+    );
     event MatchShareReclaimed(uint256 indexed roundId, uint256 indexed projectId, address indexed recipient, uint256 amount);
     event RecycledMatchingPoolApplied(uint256 indexed roundId, uint256 amount);
     event ExternalPatientFundsApplied(uint256 indexed roundId, uint256 amount);
@@ -162,6 +179,17 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     event LowBalanceDetected(uint256 requested, uint256 actual);
     event DebtQueued(uint256 indexed roundId, uint256 amount);
     event DebtSettled(uint256 indexed roundId, uint256 amount);
+    event ShortfallObserved(uint256 indexed roundId, uint256 delta, uint256 newShortfall);
+    event ShortfallReduced(uint256 indexed roundId, uint256 delta, uint256 newShortfall, bool causalTopUp);
+    event CouncilRefundSubordinated(uint256 indexed roundId, uint256 unpaidAmount);
+    event SubordinatedCouncilRefundClaimed(address indexed councilRecipient, uint256 paidAmount, uint256 remainingSubordinated);
+    event SolvencyToppedUp(
+        address indexed funder,
+        uint256 indexed roundId,
+        uint256 totalAmount,
+        uint256 patientShortfallCured,
+        uint256 councilSubordinatedFunded
+    );
 
     // =========================================================
     // CUSTOM ERRORS
@@ -186,6 +214,9 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     error AlreadySupported();
     error ProposalDoesNotExist();
     error ReclaimGracePeriodNotElapsed();
+    error ReclaimTolledWhileInsolvent(uint256 requiredShare, uint256 availableBalance);
+    error SeniorRoundClaimsPending(uint256 seniorRoundId, uint256 requestedRoundId);
+    error ShortfallExceedsNewRoundCeiling(uint256 currentShortfall, uint256 ceiling);
     error InsufficientContractBalance(uint256 requested, uint256 actual);
     error InsufficientSolvencyBalance(uint256 required, uint256 actual);
     error TokenTransferAmountMismatch(uint256 expected, uint256 actual);
@@ -213,6 +244,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
         token = IERC20(_token);
         council = _council;
+        lastFullSolvencyTimestamp = block.timestamp;
         _grantRole(DEFAULT_ADMIN_ROLE, _council);
         _grantRole(COUNCIL_ROLE, _council);
         _grantRole(GUARDIAN_ROLE, _guardian);
@@ -233,9 +265,24 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         return block.timestamp - startedAt >= delaySeconds;
     }
 
+    function _pullExactMatchingTokens(address from, uint256 amount) private {
+        uint256 balanceBefore = token.balanceOf(address(this));
+        token.safeTransferFrom(from, address(this), amount);
+        uint256 balanceAfter = token.balanceOf(address(this));
+        uint256 received = balanceAfter >= balanceBefore ? balanceAfter - balanceBefore : 0;
+        if (received != amount) {
+            revert TokenTransferAmountMismatch(amount, received);
+        }
+    }
+
     // =========================================================
     // ROUND ADMINISTRATION (COUNCIL ONLY)
     // =========================================================
+
+    function setMaxShortfallForNewRound(uint256 newCeiling) external onlyRole(COUNCIL_ROLE) whenNotPaused {
+        maxShortfallForNewRound = newCeiling;
+        emit MaxShortfallForNewRoundUpdated(newCeiling);
+    }
 
     function startRound(uint256 matchingPoolAmount) external nonReentrant onlyRole(COUNCIL_ROLE) whenNotPaused {
         _startRound(matchingPoolAmount, false);
@@ -254,10 +301,18 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
         uint256 roundId = currentRound + 1;
         uint256 requiredExisting = totalUnclaimedShares + recycled;
-        uint256 actualBefore = token.balanceOf(address(this));
-        _syncSolvencyDebt(roundId, requiredExisting, actualBefore);
+        uint256 patientBefore = _patientAvailableLiquidity();
+        _syncSolvencyDebt(roundId, requiredExisting, patientBefore);
 
-        uint256 externalSurplus = actualBefore > requiredExisting ? actualBefore - requiredExisting : 0;
+        if (patientBefore < requiredExisting) {
+            uint256 priorShortfall = requiredExisting - patientBefore;
+            if (priorShortfall > maxShortfallForNewRound) {
+                revert ShortfallExceedsNewRoundCeiling(priorShortfall, maxShortfallForNewRound);
+            }
+            emit UnderbackedRoundStarted(roundId, priorShortfall);
+        }
+
+        uint256 externalSurplus = patientBefore > requiredExisting ? patientBefore - requiredExisting : 0;
         if (externalSurplus > 0) {
             recycled += externalSurplus;
             emit ExternalPatientFundsApplied(roundId, externalSurplus);
@@ -268,13 +323,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
         // Pull fresh funds before publishing the round so callbacks cannot observe a half-open round.
         if (matchingPoolAmount > 0) {
-            uint256 balanceBefore = actualBefore;
-            token.safeTransferFrom(msg.sender, address(this), matchingPoolAmount);
-            uint256 balanceAfter = token.balanceOf(address(this));
-            uint256 received = balanceAfter >= balanceBefore ? balanceAfter - balanceBefore : 0;
-            if (received != matchingPoolAmount) {
-                revert TokenTransferAmountMismatch(matchingPoolAmount, received);
-            }
+            _pullExactMatchingTokens(msg.sender, matchingPoolAmount);
         }
         uint256 totalMatchingPool = matchingPoolAmount + recycled;
         currentRound = roundId;
@@ -630,12 +679,47 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
      *         If totalWeight is 0, only fresh council-funded liquidity is returned to council; recycled
      *         and externally routed patient-fund liquidity remains patient-bound for future rounds.
      */
+    function _advanceSeniorRound() internal {
+        uint256 maxR = currentRound;
+        uint256 cursor = seniorUnclaimedRound;
+        if (cursor < 1) {
+            cursor = 1;
+        }
+        while (
+            cursor <= maxR &&
+            rounds[cursor].finalizedAt > 0 &&
+            roundUnclaimedTotal[cursor] < 1
+        ) {
+            unchecked {
+                cursor += 1;
+            }
+        }
+        seniorUnclaimedRound = cursor;
+    }
+
+    function _patientAvailableLiquidity() internal view returns (uint256) {
+        uint256 bal = token.balanceOf(address(this));
+        return bal > claimableSubordinatedRefund ? bal - claimableSubordinatedRefund : 0;
+    }
+
+    function _computeCouncilRefundSplit(uint256 councilRefund, uint256 rawBalance)
+        internal
+        view
+        returns (uint256 paid, uint256 unpaid, uint256 availableForCouncil)
+    {
+        uint256 seniorReq = totalUnclaimedShares + recycledMatchingPool + claimableSubordinatedRefund;
+        availableForCouncil = rawBalance > seniorReq ? rawBalance - seniorReq : 0;
+        paid = councilRefund <= availableForCouncil ? councilRefund : availableForCouncil;
+        unpaid = councilRefund - paid;
+    }
+
     function finalizeRound(uint256 roundId) external nonReentrant onlyRole(COUNCIL_ROLE) whenNotPaused {
         Round storage r = rounds[roundId];
         if (r.state != RoundState.Active) revert WrongRoundState();
 
         uint256 pool = r.matchingPool;
-        _syncSolvencyDebt(roundId, totalUnclaimedShares + pool, token.balanceOf(address(this)));
+        uint256 rawBalance = token.balanceOf(address(this));
+        _syncSolvencyDebt(roundId, totalUnclaimedShares + pool, rawBalance > claimableSubordinatedRefund ? rawBalance - claimableSubordinatedRefund : 0);
 
         uint256 count = r.projectCount;
         uint256 totalWeight = _totalSquaredWeight(roundId, count);
@@ -643,39 +727,69 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         r.state = RoundState.Finalized;
         r.finalizedAt = block.timestamp;
 
-        // 2. Handle zero vote edge case
+        uint256 councilRefundRequested = 0;
+
         if (totalWeight == 0) {
             uint256 fresh = r.freshMatchingPool;
             uint256 recycled = pool - fresh;
             if (recycled > 0) {
                 recycledMatchingPool += recycled;
             }
-            if (fresh > 0) {
-                _transferAvailable(council, fresh);
+            councilRefundRequested = fresh;
+        } else {
+            (uint256 distributed, uint256 cappedSurplus) = _recordFinalizedShares(
+                roundId,
+                count,
+                pool,
+                totalWeight
+            );
+            totalUnclaimedShares += distributed;
+            roundUnclaimedTotal[roundId] = distributed;
+
+            if (cappedSurplus > 0) {
+                recycledMatchingPool += cappedSurplus;
+                emit ProjectMatchingCapSurplusRecycled(roundId, cappedSurplus);
             }
-            _syncCurrentSolvencyDebt(roundId);
-            emit RoundFinalized(roundId, 0);
-            return;
+
+            if (pool > distributed + cappedSurplus) {
+                uint256 dust = pool - distributed - cappedSurplus;
+                councilRefundRequested = (dust * r.freshMatchingPool) / pool;
+                uint256 recycledRefund = dust - councilRefundRequested;
+                if (recycledRefund > 0) {
+                    recycledMatchingPool += recycledRefund;
+                }
+            }
         }
 
-        // 3. Record matching shares proportionally, with any capped surplus kept patient-bound.
-        (uint256 distributed, uint256 cappedSurplus) = _recordFinalizedShares(
-            roundId,
-            count,
-            pool,
-            totalWeight
-        );
-        totalUnclaimedShares += distributed;
-        _handleFinalizationRemainder(roundId, pool, distributed, cappedSurplus, r.freshMatchingPool);
+        _advanceSeniorRound();
 
-        _syncCurrentSolvencyDebt(roundId);
+        uint256 paidCouncilRefund = 0;
+        if (councilRefundRequested > 0) {
+            (uint256 paid, uint256 unpaid, uint256 avail) = _computeCouncilRefundSplit(councilRefundRequested, rawBalance);
+            paidCouncilRefund = paid;
+            if (unpaid > 0) {
+                subordinatedCouncilRefund += unpaid;
+                emit LowBalanceDetected(councilRefundRequested, avail);
+                emit CouncilRefundSubordinated(roundId, unpaid);
+            }
+        }
+
+        uint256 postPatientBal = rawBalance > paidCouncilRefund + claimableSubordinatedRefund
+            ? rawBalance - paidCouncilRefund - claimableSubordinatedRefund
+            : 0;
+        _syncSolvencyDebt(roundId, requiredSolvencyBalance(), postPatientBal);
 
         emit RoundFinalized(roundId, totalWeight);
+
+        if (paidCouncilRefund > 0) {
+            token.safeTransfer(council, paidCouncilRefund);
+        }
     }
 
     /**
-     * @notice Allows claiming calculated matching pool shares for a finalized round.
-     * @dev    Enforces pull-payment pattern to prevent gas exhaustion.
+     * @notice Allows claiming calculated matching pool shares in full for a finalized round.
+     * @dev    Under scarce liquidity (`currentSolvencyShortfall() > 0`), enforces senior-round
+     *         ordering (`SD-01`) so newer rounds cannot drain funds ahead of earlier unpaid rounds.
      */
     function claimMatchShare(uint256 roundId, uint256 projectId) external nonReentrant whenNotPaused {
         Round storage r = rounds[roundId];
@@ -687,26 +801,81 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
         address recipient = roundProjects[roundId][projectId].recipient;
         if (recipient == address(0)) revert ProjectInactive();
-        roundProjectShares[roundId][projectId] = 0;
-        totalUnclaimedShares -= share;
 
-        uint256 balance = token.balanceOf(address(this));
-        if (balance < share) {
-            emit LowBalanceDetected(share, balance);
-            revert InsufficientContractBalance(share, balance);
+        _advanceSeniorRound();
+        if (currentSolvencyShortfall() > 0 && roundId > seniorUnclaimedRound) {
+            revert SeniorRoundClaimsPending(seniorUnclaimedRound, roundId);
         }
 
-        token.safeTransfer(recipient, share);
-        _syncCurrentSolvencyDebt(roundId);
+        uint256 patientBal = _patientAvailableLiquidity();
+        if (patientBal < share) {
+            emit LowBalanceDetected(share, patientBal);
+            revert InsufficientContractBalance(share, patientBal);
+        }
 
+        roundProjectShares[roundId][projectId] = 0;
+        roundUnclaimedTotal[roundId] -= share;
+        totalUnclaimedShares -= share;
+        _advanceSeniorRound();
+
+        _syncSolvencyDebt(roundId, requiredSolvencyBalance(), patientBal - share);
         emit MatchDistributed(roundId, projectId, recipient, share);
+
+        token.safeTransfer(recipient, share);
     }
 
     /**
-     * @notice Reclaims an unclaimed finalized project share after a 90-day grace period.
-     * @dev    This makes finalized shares claimable until the deadline, not perpetual debts.
-     *         Reclaimed funds remain in the contract and are applied by `startRound` to the
-     *         next matching round rather than entering council custody.
+     * @notice Allows a project in the senior payable round to claim available partial liquidity (`SD-01`),
+     *         leaving the remaining unpaid share intact in `roundProjectShares` until topped up.
+     */
+    function claimMatchSharePartial(uint256 roundId, uint256 projectId)
+        external
+        nonReentrant
+        whenNotPaused
+        returns (uint256 paid, uint256 remainingShare)
+    {
+        Round storage r = rounds[roundId];
+        if (r.state != RoundState.Finalized) revert WrongRoundState();
+        if (projectId >= r.projectCount) revert ProjectInactive();
+
+        uint256 share = roundProjectShares[roundId][projectId];
+        if (share == 0) revert ZeroAmount();
+
+        address recipient = roundProjects[roundId][projectId].recipient;
+        if (recipient == address(0)) revert ProjectInactive();
+
+        _advanceSeniorRound();
+        if (currentSolvencyShortfall() > 0 && roundId > seniorUnclaimedRound) {
+            revert SeniorRoundClaimsPending(seniorUnclaimedRound, roundId);
+        }
+
+        uint256 patientBal = _patientAvailableLiquidity();
+        if (!(patientBal > 0)) {
+            emit LowBalanceDetected(share, 0);
+            revert InsufficientContractBalance(share, 0);
+        }
+
+        paid = share <= patientBal ? share : patientBal;
+        remainingShare = share - paid;
+
+        roundProjectShares[roundId][projectId] = remainingShare;
+        roundUnclaimedTotal[roundId] -= paid;
+        totalUnclaimedShares -= paid;
+        _advanceSeniorRound();
+
+        _syncSolvencyDebt(roundId, requiredSolvencyBalance(), patientBal - paid);
+        emit MatchDistributed(roundId, projectId, recipient, paid);
+        if (remainingShare > 0) {
+            emit PartialMatchClaimed(roundId, projectId, recipient, paid, remainingShare);
+        }
+
+        token.safeTransfer(recipient, paid);
+    }
+
+    /**
+     * @notice Reclaims an unclaimed finalized project share after a full 90-day FUNDED claim window (`SD-04`).
+     * @dev    Tolls reclaim whenever the share is currently unpayable (`patientBal < share`) or within
+     *         90 days of solvency restoration (`max(r.finalizedAt, lastFullSolvencyTimestamp)`).
      */
     function reclaimUnclaimedMatchShare(uint256 roundId, uint256 projectId)
         external
@@ -717,40 +886,111 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         Round storage r = rounds[roundId];
         if (r.state != RoundState.Finalized) revert WrongRoundState();
         if (projectId >= r.projectCount) revert ProjectInactive();
-        if (!_hasReachedDelay(r.finalizedAt, MATCH_RECLAIM_GRACE_PERIOD)) {
-            revert ReclaimGracePeriodNotElapsed();
-        }
 
         uint256 share = roundProjectShares[roundId][projectId];
         if (share == 0) revert ZeroAmount();
 
         address recipient = roundProjects[roundId][projectId].recipient;
         if (recipient == address(0)) revert ProjectInactive();
+
+        _advanceSeniorRound();
+        uint256 patientBal = _patientAvailableLiquidity();
+        if (patientBal < share || (currentSolvencyShortfall() > 0 && roundId > seniorUnclaimedRound)) {
+            emit LowBalanceDetected(share, patientBal);
+            revert ReclaimTolledWhileInsolvent(share, patientBal);
+        }
+
+        _syncSolvencyDebt(roundId, requiredSolvencyBalance(), patientBal);
+
+        uint256 fundedWindowStart = lastFullSolvencyTimestamp > r.finalizedAt
+            ? lastFullSolvencyTimestamp
+            : r.finalizedAt;
+        if (!_hasReachedDelay(fundedWindowStart, MATCH_RECLAIM_GRACE_PERIOD)) {
+            revert ReclaimGracePeriodNotElapsed();
+        }
+
         roundProjectShares[roundId][projectId] = 0;
+        roundUnclaimedTotal[roundId] -= share;
         totalUnclaimedShares -= share;
         recycledMatchingPool += share;
+        _advanceSeniorRound();
 
-        uint256 balance = token.balanceOf(address(this));
-        if (balance < share) {
-            emit LowBalanceDetected(share, balance);
-            // We do NOT revert on low balance because reclaims are purely accounting-based
-            // and we want to allow recycling recorded commitments under depletion.
-        }
-        _syncCurrentSolvencyDebt(roundId);
+        _syncSolvencyDebt(roundId, requiredSolvencyBalance(), patientBal);
 
         emit MatchShareReclaimed(roundId, projectId, recipient, share);
     }
 
     /**
-     * @notice Previews the finalization of a round, calculating the expected project shares,
-     *         and checking if the contract has sufficient token balance to cover them plus outstanding shares.
-     * @param roundId The ID of the active round to preview.
-     * @return projects An array of project recipient addresses.
-     * @return expectedShares An array of expected matching shares for each project.
-     * @return actualBalance The current actual token balance of the contract.
-     * @return totalRequiredAfterFinalize The total required tokens in the contract after finalization.
-     * @return isSufficient Whether the actual balance is sufficient.
+     * @notice Explicit solvency & subordinated-refund top-up (`SD-09` + `SD-03` + `SD-07`).
+     * @dev    Senior patient shortfall is cured first (`causalTopUp = true`); any excess up to
+     *         unfunded `subordinatedCouncilRefund` unlocks `claimableSubordinatedRefund`.
+     *         Passive `token.transfer` inflows never unlock council refunds and remain 100% patient-bound.
      */
+    function topUpSolvency(uint256 amount, uint256 roundId)
+        external
+        nonReentrant
+        whenNotPaused
+        returns (uint256 patientShortfallCured, uint256 councilSubordinatedFunded)
+    {
+        if (amount == 0) revert ZeroAmount();
+        uint256 effRound = roundId > 0 ? roundId : (currentRound > 0 ? currentRound : 1);
+
+        uint256 rawBefore = token.balanceOf(address(this));
+        uint256 patientBefore = rawBefore > claimableSubordinatedRefund
+            ? rawBefore - claimableSubordinatedRefund
+            : 0;
+        uint256 req = requiredSolvencyBalance();
+        uint256 shortBefore = req > patientBefore ? req - patientBefore : 0;
+        if (shortBefore > 0) {
+            _syncSolvencyDebt(effRound, req, patientBefore);
+        }
+        uint256 expectedPatientAfter = patientBefore + amount;
+
+        uint256 shortAfter = _syncSolvencyDebtWithCause(effRound, req, expectedPatientAfter, true);
+        patientShortfallCured = shortBefore - shortAfter;
+
+        uint256 remainingTopUp = amount - patientShortfallCured;
+        uint256 unfundedSub = subordinatedCouncilRefund - claimableSubordinatedRefund;
+        if (remainingTopUp > 0 && unfundedSub > 0) {
+            councilSubordinatedFunded = remainingTopUp <= unfundedSub ? remainingTopUp : unfundedSub;
+            claimableSubordinatedRefund += councilSubordinatedFunded;
+        }
+
+        emit SolvencyToppedUp(msg.sender, effRound, amount, patientShortfallCured, councilSubordinatedFunded);
+
+        _pullExactMatchingTokens(msg.sender, amount);
+    }
+
+    /**
+     * @notice Allows council to withdraw subordinated fresh/dust refunds ONLY after explicit
+     *         `topUpSolvency` has cured 100% of senior community/patient obligations (`SD-02` & `SD-03`).
+     */
+    function claimSubordinatedCouncilRefund()
+        external
+        nonReentrant
+        onlyRole(COUNCIL_ROLE)
+        whenNotPaused
+        returns (uint256 paid)
+    {
+        uint256 claimable = claimableSubordinatedRefund;
+        if (claimable == 0) revert ZeroAmount();
+
+        uint256 seniorReq = requiredSolvencyBalance();
+        uint256 rawBal = token.balanceOf(address(this));
+        uint256 maxSafe = rawBal > seniorReq ? rawBal - seniorReq : 0;
+        paid = claimable <= maxSafe ? claimable : maxSafe;
+        if (!(paid > 0)) {
+            revert InsufficientSolvencyBalance(seniorReq + 1, rawBal);
+        }
+
+        claimableSubordinatedRefund = claimable - paid;
+        subordinatedCouncilRefund -= paid;
+
+        emit SubordinatedCouncilRefundClaimed(council, paid, subordinatedCouncilRefund);
+
+        token.safeTransfer(council, paid);
+    }
+
     function previewFinalize(uint256 roundId)
         external
         view
@@ -765,10 +1005,6 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         return _previewFinalize(roundId);
     }
 
-    /**
-     * @notice Dry-runs finalization with the same output as `previewFinalize`.
-     * @dev    Alias kept for operator-facing dashboards and runbooks.
-     */
     function dryRunFinalize(uint256 roundId)
         external
         view
@@ -783,6 +1019,63 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         return _previewFinalize(roundId);
     }
 
+    /**
+     * @notice Explicit finalization preview (`SD-08`) separating lifecycle execution (`canFinalizeWithoutRevert`)
+     *         from pre-finalize backing (`isFullyBackedPreFinalize`), post-finalize patient shortfall,
+     *         and junior council refund subordination (`SD-02` / `SD-03`).
+     */
+    function previewFinalizeDetailed(uint256 roundId)
+        external
+        view
+        returns (
+            bool canFinalizeWithoutRevert,
+            bool isFullyBackedPreFinalize,
+            uint256 postFinalizePatientShortfall,
+            uint256 councilRefundPayableNow,
+            uint256 councilRefundSubordinated
+        )
+    {
+        Round storage r = rounds[roundId];
+        if (r.state != RoundState.Active) revert WrongRoundState();
+
+        uint256 pool = r.matchingPool;
+        uint256 count = r.projectCount;
+        uint256 totalWeight = _totalSquaredWeight(roundId, count);
+
+        uint256 distributed = 0;
+        uint256 recycledDelta = 0;
+        uint256 councilRefundReq = 0;
+
+        if (totalWeight == 0) {
+            councilRefundReq = r.freshMatchingPool;
+            recycledDelta = pool - councilRefundReq;
+        } else {
+            address[] memory tmpP = new address[](count);
+            uint256[] memory tmpS = new uint256[](count);
+            uint256 cappedSurplus;
+            (distributed, cappedSurplus) = _fillPreviewShares(roundId, count, pool, tmpP, tmpS);
+            recycledDelta = cappedSurplus;
+            if (pool > distributed + cappedSurplus) {
+                uint256 dust = pool - distributed - cappedSurplus;
+                councilRefundReq = (dust * r.freshMatchingPool) / pool;
+                recycledDelta += dust - councilRefundReq;
+            }
+        }
+
+        uint256 rawBal = token.balanceOf(address(this));
+        uint256 patientBal = rawBal > claimableSubordinatedRefund ? rawBal - claimableSubordinatedRefund : 0;
+        uint256 postPatientReq = totalUnclaimedShares + recycledMatchingPool + distributed + recycledDelta;
+
+        canFinalizeWithoutRevert = !paused();
+        isFullyBackedPreFinalize = patientBal >= totalUnclaimedShares + recycledMatchingPool + pool;
+        councilRefundPayableNow = patientBal > postPatientReq
+            ? (councilRefundReq <= patientBal - postPatientReq ? councilRefundReq : patientBal - postPatientReq)
+            : 0;
+        councilRefundSubordinated = councilRefundReq - councilRefundPayableNow;
+        uint256 postPatientBal = patientBal - councilRefundPayableNow;
+        postFinalizePatientShortfall = postPatientReq > postPatientBal ? postPatientReq - postPatientBal : 0;
+    }
+
     function requiredSolvencyBalance() public view returns (uint256) {
         uint256 required = totalUnclaimedShares + recycledMatchingPool;
         if (currentRound > 0 && rounds[currentRound].state == RoundState.Active) {
@@ -793,8 +1086,16 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
     function currentSolvencyShortfall() public view returns (uint256) {
         uint256 required = requiredSolvencyBalance();
-        uint256 actual = token.balanceOf(address(this));
+        uint256 actual = _patientAvailableLiquidity();
         return required > actual ? required - actual : 0;
+    }
+
+    function totalObservedShortfall() external view returns (uint256) {
+        return totalDebt;
+    }
+
+    function roundObservedShortfallIncrease(uint256 roundId) external view returns (uint256) {
+        return roundDeficit[roundId];
     }
 
     function refreshSolvencyDebt() external whenNotPaused returns (uint256) {
@@ -837,9 +1138,9 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
             recycledRefund = dust - councilRefund;
         }
 
-        actualBalance = token.balanceOf(address(this));
-        totalRequiredAfterFinalize = totalUnclaimedShares + distributed + cappedSurplus + recycledRefund;
-        isSufficient = actualBalance >= totalUnclaimedShares + pool;
+        actualBalance = _patientAvailableLiquidity();
+        totalRequiredAfterFinalize = totalUnclaimedShares + recycledMatchingPool + distributed + cappedSurplus + recycledRefund;
+        isSufficient = actualBalance >= totalUnclaimedShares + recycledMatchingPool + pool;
     }
 
     function _fillPreviewShares(
@@ -889,34 +1190,6 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         }
     }
 
-    function _handleFinalizationRemainder(
-        uint256 roundId,
-        uint256 pool,
-        uint256 distributed,
-        uint256 cappedSurplus,
-        uint256 freshMatchingPool
-    ) internal {
-        if (cappedSurplus > 0) {
-            recycledMatchingPool += cappedSurplus;
-            emit ProjectMatchingCapSurplusRecycled(roundId, cappedSurplus);
-        }
-
-        // Split tiny division dust according to provenance: fresh dust returns to council, while
-        // recycled or externally routed patient-fund dust remains patient-bound for future rounds.
-        // Cap surplus is not dust; it is retained above as patient-bound liquidity.
-        if (pool > distributed + cappedSurplus) {
-            uint256 dust = pool - distributed - cappedSurplus;
-            uint256 councilRefund = (dust * freshMatchingPool) / pool;
-            uint256 recycledRefund = dust - councilRefund;
-            if (recycledRefund > 0) {
-                recycledMatchingPool += recycledRefund;
-            }
-            if (councilRefund > 0) {
-                _transferAvailable(council, councilRefund);
-            }
-        }
-    }
-
     function _cappedMatchingShare(
         uint256 pool,
         uint256 weight,
@@ -932,34 +1205,37 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     }
 
     function _syncCurrentSolvencyDebt(uint256 roundId) internal returns (uint256) {
-        return _syncSolvencyDebt(roundId, requiredSolvencyBalance(), token.balanceOf(address(this)));
+        return _syncSolvencyDebtWithCause(roundId, requiredSolvencyBalance(), _patientAvailableLiquidity(), false);
     }
 
     function _syncSolvencyDebt(uint256 roundId, uint256 required, uint256 actual) internal returns (uint256) {
+        return _syncSolvencyDebtWithCause(roundId, required, actual, false);
+    }
+
+    function _syncSolvencyDebtWithCause(
+        uint256 roundId,
+        uint256 required,
+        uint256 actual,
+        bool causalTopUp
+    ) internal returns (uint256) {
+        bool wasUnderbacked = totalDebt > 0;
         uint256 outstanding = required > actual ? required - actual : 0;
         if (outstanding > totalDebt) {
             uint256 queued = outstanding - totalDebt;
             totalDebt = outstanding;
             roundDeficit[roundId] += queued;
             emit DebtQueued(roundId, queued);
+            emit ShortfallObserved(roundId, queued, outstanding);
         } else if (outstanding < totalDebt) {
             uint256 settled = totalDebt - outstanding;
             totalDebt = outstanding;
             emit DebtSettled(roundId, settled);
+            emit ShortfallReduced(roundId, settled, outstanding, causalTopUp);
+            if (wasUnderbacked && actual >= required) {
+                lastFullSolvencyTimestamp = block.timestamp;
+            }
         }
         return outstanding;
-    }
-
-    function _transferAvailable(address recipient, uint256 amount) internal returns (uint256) {
-        uint256 balance = token.balanceOf(address(this));
-        uint256 transferAmount = amount <= balance ? amount : balance;
-        if (transferAmount < amount) {
-            emit LowBalanceDetected(amount, balance);
-        }
-        if (transferAmount > 0) {
-            token.safeTransfer(recipient, transferAmount);
-        }
-        return transferAmount;
     }
 
     // =========================================================

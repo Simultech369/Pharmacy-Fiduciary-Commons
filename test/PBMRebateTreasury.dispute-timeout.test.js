@@ -3,7 +3,7 @@ const { ethers } = require("hardhat");
 
 describe("PBMRebateTreasury dispute timeout retraction", function () {
   const toWei = (value) => ethers.parseEther(value);
-  const MIN_EPOCH_DURATION = 24 * 60 * 60;
+  const MIN_EPOCH_DURATION = 3 * 24 * 60 * 60;
   const RECALL_DELAY = 30 * 24 * 60 * 60;
   const DisputeResolution = { RELEASE_TO_PHARMACY: 0, SEND_TO_PATIENT_FUND: 1, DISMISS: 2 };
 

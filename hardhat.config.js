@@ -13,9 +13,10 @@ module.exports = {
   solidity: {
     version: "0.8.20",
     settings: {
+      viaIR: true,
       optimizer: {
         enabled: true,
-        runs: 100,
+        runs: 1,
       },
       evmVersion: "paris",
     },
@@ -27,6 +28,9 @@ module.exports = {
     artifacts: "./artifacts",
   },
   networks: {
+    hardhat: {
+      hardfork: "merge",
+    },
     sepolia: {
       url: process.env.SEPOLIA_RPC_URL || "https://rpc.ankr.com/eth_sepolia",
       accounts: PRIVATE_KEY,
