@@ -549,20 +549,21 @@ describe("PatientFundParticipatoryBudgeting", function () {
       await pb.connect(council).finalizeRound(1n);
       expect(await pb.roundProjectShares(1n, 0n)).to.equal(toWei("10000"));
 
-      await token.burn(await pb.getAddress(), toWei("10000"));
-      expect(await token.balanceOf(await pb.getAddress())).to.equal(0n);
-
       await ethers.provider.send("evm_increaseTime", [90 * 24 * 60 * 60 + 1]);
       await ethers.provider.send("evm_mine", []);
 
+      // Reclaim after 90 funded days (SD-04), then deplete the recycled pool before Round 2 opens
       await pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n);
       expect(await pb.recycledMatchingPool()).to.equal(toWei("10000"));
       expect(await pb.roundProjectShares(1n, 0n)).to.equal(0n);
-      expect(await pb.totalDebt()).to.equal(toWei("10000"));
-      expect(await pb.currentSolvencyShortfall()).to.equal(await pb.totalDebt());
-      expect(await pb.roundDeficit(1n)).to.equal(toWei("10000"));
+
+      await token.burn(await pb.getAddress(), toWei("10000"));
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(0n);
 
       await pb.connect(council).startRound(0n);
+      expect(await pb.totalDebt()).to.equal(toWei("10000"));
+      expect(await pb.currentSolvencyShortfall()).to.equal(await pb.totalDebt());
+      expect(await pb.roundDeficit(2n)).to.equal(toWei("10000"));
       const nextRound = await pb.rounds(2n);
       expect(nextRound.matchingPool).to.equal(toWei("10000"));
       expect(await pb.recycledMatchingPool()).to.equal(0n);
@@ -1733,78 +1734,234 @@ describe("PatientFundParticipatoryBudgeting", function () {
       );
     });
 
-    it("does not revert reclaimUnclaimedMatchShare on depletion but emits LowBalanceDetected event", async function () {
-      // Finalize Round
+    it("tolls reclaimUnclaimedMatchShare while insolvent and requires a full 90-day funded window after top-up (SD-04)", async function () {
+      // Finalize Round (800 Alpha, 200 Beta)
       await pb.connect(council).finalizeRound(1n);
 
-      // Burn tokens from contract to simulate depletion. Balance becomes 100.
+      // Burn 900 tokens from contract to simulate depletion (balance = 100).
       await token.burn(await pb.getAddress(), toWei("900"));
 
-      // Fast forward MATCH_RECLAIM_GRACE_PERIOD (90 days)
+      // Fast forward MATCH_RECLAIM_GRACE_PERIOD (90 days) while depleted
       await ethers.provider.send("evm_increaseTime", [90 * 24 * 60 * 60 + 1]);
       await ethers.provider.send("evm_mine");
 
-      // Council reclaims Project Alpha (requires 800, balance is 100).
-      // This should succeed (not revert), set share to 0, and emit LowBalanceDetected and MatchShareReclaimed events.
-      const tx = await pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n);
-
-      // Verify events in receipt
-      const receipt = await tx.wait();
-      // Find LowBalanceDetected event
-      const lowBalanceLog = receipt.logs.find(
-        (log) => pb.interface.parseLog(log)?.name === "LowBalanceDetected"
+      // Both Alpha (800 > 100) and Beta (200 > 100) must toll instead of confiscating unclaimable shares
+      await expectRevert(
+        pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n),
+        "ReclaimTolledWhileInsolvent"
       );
-      expect(lowBalanceLog).to.not.be.undefined;
+      await expectRevert(
+        pb.connect(council).reclaimUnclaimedMatchShare(1n, 1n),
+        "ReclaimTolledWhileInsolvent"
+      );
+      expect(await pb.roundProjectShares(1n, 0n)).to.equal(toWei("800"));
+      expect(await pb.recycledMatchingPool()).to.equal(0n);
 
-      const parsedLog = pb.interface.parseLog(lowBalanceLog);
-      expect(parsedLog.args.requested).to.equal(toWei("800"));
-      expect(parsedLog.args.actual).to.equal(toWei("100"));
+      // Restore full solvency via explicit topUpSolvency (sets lastFullSolvencyTimestamp = now)
+      await pb.connect(council).topUpSolvency(toWei("900"), 1n);
+      expect(await pb.currentSolvencyShortfall()).to.equal(0n);
 
-      // Verify state changes still succeeded
+      // Reclaim is STILL blocked immediately and at day 89 after restoration (requires 90 FUNDED days)
+      await expectRevert(
+        pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n),
+        "ReclaimGracePeriodNotElapsed"
+      );
+      await ethers.provider.send("evm_increaseTime", [89 * 24 * 60 * 60]);
+      await ethers.provider.send("evm_mine");
+      await expectRevert(
+        pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n),
+        "ReclaimGracePeriodNotElapsed"
+      );
+
+      // Project Beta can claim its 200 share normally during the funded window
+      await pb.claimMatchShare(1n, 1n);
+      expect(await pb.roundProjectShares(1n, 1n)).to.equal(0n);
+
+      // After 90 full funded days from solvency restoration, council can reclaim Project Alpha's unclaimed 800
+      await ethers.provider.send("evm_increaseTime", [2 * 24 * 60 * 60]);
+      await ethers.provider.send("evm_mine");
+      await pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n);
+
       expect(await pb.roundProjectShares(1n, 0n)).to.equal(0n);
       expect(await pb.recycledMatchingPool()).to.equal(toWei("800"));
     });
 
-    it("queues debt for underfunded finalization before council refund", async function () {
-      // Finalize Round 1 first to allow starting Round 2
+    it("subordinates council zero-vote/dust refunds behind senior community shares and isolates passive patient inflows (SD-02, SD-03, SD-08)", async function () {
+      // Finalize Round 1 (1000 senior unclaimed shares: 800 Alpha, 200 Beta)
       await pb.connect(council).finalizeRound(1n);
 
-      // Start a new round (Round 2) with 1000 matching pool (council deposits 1000 tokens)
+      // Start Round 2 with 1000 fresh council matching pool (balance = 2000)
       await pb.connect(council).startRound(toWei("1000"));
       expect(await pb.currentRound()).to.equal(2n);
 
-      // Simulate a depletion event: burn 900 tokens from the contract.
-      // Contract balance after Round 1 finalization was 1000 (unclaimed shares for Project Alpha and Beta).
-      // Council deposits 1000 for Round 2, making balance = 2000.
-      // We burn 900 tokens, leaving exactly 1100 tokens.
+      // Simulate 900 depletion, leaving 1100 tokens
       await token.burn(await pb.getAddress(), toWei("900"));
       expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("1100"));
 
-      // No votes are cast for Round 2, so totalWeight is 0.
-      // Preview finalization says isSufficient = false because totalUnclaimed + pool = 2000,
-      // and actualBalance = 1100.
+      // Standard previewFinalize & SD-08 previewFinalizeDetailed accurately forecast subordination
       const preview = await pb.previewFinalize(2n);
       expect(preview.isSufficient).to.be.false;
 
-      // Finalize Round 2 records the shortfall instead of freezing the round.
+      const detailed = await pb.previewFinalizeDetailed(2n);
+      expect(detailed.canFinalizeWithoutRevert).to.be.true;
+      expect(detailed.isFullyBackedPreFinalize).to.be.false;
+      expect(detailed.postFinalizePatientShortfall).to.equal(0n);
+      expect(detailed.councilRefundPayableNow).to.equal(toWei("100"));
+      expect(detailed.councilRefundSubordinated).to.equal(toWei("900"));
+
+      const councilBefore = await token.balanceOf(council.address);
       await pb.connect(council).finalizeRound(2n);
-      expect((await pb.rounds(2n)).state).to.equal(2n);
-      expect(await pb.totalDebt()).to.equal(toWei("900"));
-      expect(await pb.currentSolvencyShortfall()).to.equal(await pb.totalDebt());
-      expect(await pb.roundDeficit(2n)).to.equal(toWei("900"));
-      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("100"));
+      const councilAfterFinalize = await token.balanceOf(council.address);
 
-      // Verify that after topping up the contract with 900 tokens, debt refresh succeeds.
-      await token.mint(await pb.getAddress(), toWei("900"));
-      await pb.refreshSolvencyDebt();
+      // Patients First (SD-02): council receives only 100 now; 900 is subordinated so Round 1's 1000 stays 100% solvent!
+      expect(councilAfterFinalize - councilBefore).to.equal(toWei("100"));
+      expect(await pb.subordinatedCouncilRefund()).to.equal(toWei("900"));
+      expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
       expect(await pb.totalDebt()).to.equal(0n);
-      expect(await pb.currentSolvencyShortfall()).to.equal(await pb.totalDebt());
-
-      // Contract balance after Round 2 finalization (reclaiming 1000 matching pool) is 1000.
+      expect(await pb.currentSolvencyShortfall()).to.equal(0n);
       expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("1000"));
 
-      // Claiming Project Alpha's share (requires 800 tokens) succeeds.
+      // Project Alpha claims its full 800 immediately without waiting for council top-up
       await pb.claimMatchShare(1n, 0n);
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("200"));
+
+      // SD-03 Fiduciary Isolation: passive patient-fund transfers (e.g. PBMRebateTreasury.withdrawPatientFund)
+      // NEVER unlock subordinated council refunds
+      await token.mint(attacker.address, toWei("500"));
+      await token.connect(attacker).transfer(await pb.getAddress(), toWei("500"));
+      expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
+      await expectRevert(
+        pb.connect(council).claimSubordinatedCouncilRefund(),
+        "ZeroAmount"
+      );
+
+      // Explicit topUpSolvency unlocks subordinated council refund without touching passive patient funds
+      await pb.connect(council).topUpSolvency(toWei("900"), 2n);
+      expect(await pb.claimableSubordinatedRefund()).to.equal(toWei("900"));
+
+      const councilBeforeSubClaim = await token.balanceOf(council.address);
+      await pb.connect(council).claimSubordinatedCouncilRefund();
+      const councilAfterSubClaim = await token.balanceOf(council.address);
+      expect(councilAfterSubClaim - councilBeforeSubClaim).to.equal(toWei("900"));
+      expect(await pb.subordinatedCouncilRefund()).to.equal(0n);
+      expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
+
+      // Remaining balance holds Project Beta's 200 + passive patient 500 = 700
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("700"));
+      await pb.claimMatchShare(1n, 1n);
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("500"));
+    });
+
+    it("enforces senior-round claim priority and supports partial claims during shortfall (SD-01)", async function () {
+      // Finalize Round 1 (800 Alpha, 200 Beta)
+      await pb.connect(council).finalizeRound(1n);
+
+      // Start & finalize Round 2 with 500 share for recipientB
+      await pb.connect(council).startRound(toWei("500"));
+      await pb.connect(council).registerVoter(2n, voters[0].address, true);
+      await pb.connect(council).registerProject(2n, "Round 2 Clinic", recipientB.address);
+      await pb.connect(voters[0]).castVote(2n, 0n);
+      await pb.connect(council).finalizeRound(2n);
+
+      // Total unclaimed = 1500. Burn 1000 -> available = 500, shortfall = 1000, seniorUnclaimedRound = 1
+      await token.burn(await pb.getAddress(), toWei("1000"));
+      expect(await pb.currentSolvencyShortfall()).to.equal(toWei("1000"));
+      expect(await pb.seniorUnclaimedRound()).to.equal(1n);
+
+      // Newer Round 2 cannot jump ahead of unpaid Round 1 via full OR partial claim
+      await expectRevert(pb.claimMatchShare(2n, 0n), "SeniorRoundClaimsPending");
+      await expectRevert(pb.claimMatchSharePartial(2n, 0n), "SeniorRoundClaimsPending");
+
+      // Round 1 Project Alpha (share 800, available 500) claims 500 partially, leaving 300 intact
+      const alphaBefore = await token.balanceOf(recipientA.address);
+      const partialTx = await pb.claimMatchSharePartial(1n, 0n);
+      const partialReceipt = await partialTx.wait();
+      const partialLog = partialReceipt.logs.find(
+        (l) => pb.interface.parseLog(l)?.name === "PartialMatchClaimed"
+      );
+      expect(partialLog).to.not.be.undefined;
+      expect(await token.balanceOf(recipientA.address) - alphaBefore).to.equal(toWei("500"));
+      expect(await pb.roundProjectShares(1n, 0n)).to.equal(toWei("300"));
+      expect(await pb.roundUnclaimedTotal(1n)).to.equal(toWei("500"));
+
+      // With 0 balance left, further partial claims revert InsufficientContractBalance
+      await expectRevert(pb.claimMatchSharePartial(1n, 0n), "InsufficientContractBalance");
+
+      // Top up 500 so Round 1 finishes paying Alpha (300) and Beta (200)
+      await pb.connect(council).topUpSolvency(toWei("500"), 1n);
+      await pb.claimMatchShare(1n, 0n);
+      await pb.claimMatchShare(1n, 1n);
+      expect(await pb.seniorUnclaimedRound()).to.equal(2n);
+
+      // Top up remaining 500 and claim Round 2
+      await pb.connect(council).topUpSolvency(toWei("500"), 2n);
+      await pb.claimMatchShare(2n, 0n);
+      expect(await pb.totalUnclaimedShares()).to.equal(0n);
+    });
+
+    it("enforces maxShortfallForNewRound ceiling, emits causal shortfall events, and rejects fee-on-transfer topUpSolvency (SD-05, SD-06, SD-07, SD-09)", async function () {
+      await pb.connect(council).finalizeRound(1n);
+      await token.burn(await pb.getAddress(), toWei("400"));
+
+      // SD-06: refreshSolvencyDebt emits ShortfallObserved and exposes explicit shortfall aliases
+      const obsTx = await pb.refreshSolvencyDebt();
+      const obsReceipt = await obsTx.wait();
+      const obsLog = obsReceipt.logs.find(
+        (l) => pb.interface.parseLog(l)?.name === "ShortfallObserved"
+      );
+      expect(obsLog).to.not.be.undefined;
+      expect(await pb.totalObservedShortfall()).to.equal(toWei("400"));
+      expect(await pb.roundObservedShortfallIncrease(1n)).to.equal(toWei("400"));
+
+      // SD-05: ceiling blocks opening Round 2 when priorShortfall (400) > maxShortfallForNewRound (250)
+      await pb.connect(council).setMaxShortfallForNewRound(toWei("250"));
+      await expectRevert(
+        pb.connect(council).startRound(toWei("500")),
+        "ShortfallExceedsNewRoundCeiling"
+      );
+
+      // SD-07: passive transfer refresh emits ShortfallReduced(..., causalTopUp = false)
+      await token.mint(attacker.address, toWei("200"));
+      await token.connect(attacker).transfer(await pb.getAddress(), toWei("200"));
+      const passiveTx = await pb.refreshSolvencyDebt();
+      const passiveReceipt = await passiveTx.wait();
+      const passiveLog = passiveReceipt.logs
+        .map((l) => pb.interface.parseLog(l))
+        .find((p) => p?.name === "ShortfallReduced");
+      expect(passiveLog.args.causalTopUp).to.equal(false);
+      expect(passiveLog.args.newShortfall).to.equal(toWei("200"));
+
+      // Now priorShortfall (200) <= ceiling (250), so startRound succeeds and emits UnderbackedRoundStarted
+      const startTx = await pb.connect(council).startRound(toWei("500"));
+      const startReceipt = await startTx.wait();
+      const underbackedLog = startReceipt.logs
+        .map((l) => pb.interface.parseLog(l))
+        .find((p) => p?.name === "UnderbackedRoundStarted");
+      expect(underbackedLog).to.not.be.undefined;
+      expect(underbackedLog.args.priorShortfall).to.equal(toWei("200"));
+
+      // SD-07 + SD-09: explicit topUpSolvency emits ShortfallReduced(..., causalTopUp = true)
+      const topUpTx = await pb.connect(council).topUpSolvency(toWei("200"), 2n);
+      const topUpReceipt = await topUpTx.wait();
+      const causalLog = topUpReceipt.logs
+        .map((l) => pb.interface.parseLog(l))
+        .find((p) => p?.name === "ShortfallReduced");
+      expect(causalLog.args.causalTopUp).to.equal(true);
+      expect(causalLog.args.newShortfall).to.equal(0n);
+
+      // SD-09: fee-on-transfer token is rejected on topUpSolvency
+      const FeeToken = await ethers.getContractFactory("MockFeeOnTransferERC20");
+      const feeToken = await FeeToken.deploy();
+      await feeToken.waitForDeployment();
+      const PB = await ethers.getContractFactory("PatientFundParticipatoryBudgeting");
+      const feePb = await PB.deploy(await feeToken.getAddress(), council.address, guardian.address);
+      await feePb.waitForDeployment();
+      await feeToken.mint(council.address, toWei("1000"));
+      await feeToken.connect(council).approve(await feePb.getAddress(), toWei("1000"));
+      await expectRevert(
+        feePb.connect(council).topUpSolvency(toWei("100"), 1n),
+        "TokenTransferAmountMismatch"
+      );
     });
 
     it("opens a new round while existing shares are underbacked and records debt", async function () {

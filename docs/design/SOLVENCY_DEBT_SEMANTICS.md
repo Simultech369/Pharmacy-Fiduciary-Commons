@@ -1,10 +1,10 @@
 # Solvency Debt Semantics
 
-Status: Draft decision artifact for review. Do not treat this file as accepted implementation policy until the project owner explicitly accepts the decisions below.
+Status: **Accepted Prototype v1 (`2026-12-02`, adjustable after community research & input).** See [SOLVENCY_OWNER_DECISION_WORKSHEET.md](../ops/SOLVENCY_OWNER_DECISION_WORKSHEET.md) for the recorded `SD-01`–`SD-09` selections implemented in `PatientFundParticipatoryBudgeting.sol`.
 
-Base public checkpoint: `266016c83d544f86dbb67a49240356852e0498b4` (`Queue patient fund solvency debt`)
+Base public checkpoint: `266016c83d544f86dbb67a49240356852e0498b4` → updated in Prototype v1 (`SD-01`–`SD-09` + `D-07`).
 
-Purpose: define what the patient-fund solvency checkpoint means before further implementation, dashboard work, or automated recovery logic builds on it.
+Purpose: define exact accounting, priority, reclaim-tolling, and causal event semantics for `PatientFundParticipatoryBudgeting`.
 
 ## Authority Rules
 

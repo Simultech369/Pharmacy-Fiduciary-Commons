@@ -104,8 +104,8 @@ function validateParameters(parameters, allowPlaceholders) {
   if (Number(treasury.recallDelaySeconds) !== 2592000) {
     throw new Error("recallDelaySeconds must match the contract constant: 2592000");
   }
-  if (Number(treasury.rootProposalExpirySeconds) !== 259200) {
-    throw new Error("rootProposalExpirySeconds must match the contract constant: 259200");
+  if (Number(treasury.rootProposalExpirySeconds) !== 604800) {
+    throw new Error("rootProposalExpirySeconds must match the contract constant: 604800");
   }
   if (Number(treasury.staleDistributionRecoveryDelaySeconds) !== 15552000) {
     throw new Error("staleDistributionRecoveryDelaySeconds must match the contract constant: 15552000");

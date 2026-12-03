@@ -299,16 +299,18 @@ describe("Zero-Database Resilience & Offline Continuity Liveness Test Suite", fu
       const pharmacyBefore = await token.balanceOf(pharmacy1.address);
       const escrowBefore = await treasury.epochEscrow(0);
 
-      // Pharmacy 1 claims on-chain
+      // Pharmacy 1 claims on-chain (D-02: patient share accrues in pull bucket until flushed)
       await treasury.connect(pharmacy1).claim(grossAmount, eligibleCap, proofObj1.proof);
+
+      const expectedPatientShare = (grossAmount * 1000n) / 10000n; // 10%
+      const expectedNetToPharmacy = grossAmount - expectedPatientShare;
+
+      expect(await treasury.accruedPatientFund()).to.equal(expectedPatientShare);
+      await treasury.withdrawPatientFund();
 
       const patientFundAfter = await token.balanceOf(patientFund.address);
       const pharmacyAfter = await token.balanceOf(pharmacy1.address);
       const escrowAfter = await treasury.epochEscrow(0);
-
-      // 10% patient share, 90% net to pharmacy
-      const expectedPatientShare = (grossAmount * 1000n) / 10000n; // 10%
-      const expectedNetToPharmacy = grossAmount - expectedPatientShare;
 
       expect(patientFundAfter - patientFundBefore).to.equal(expectedPatientShare);
       expect(pharmacyAfter - pharmacyBefore).to.equal(expectedNetToPharmacy);

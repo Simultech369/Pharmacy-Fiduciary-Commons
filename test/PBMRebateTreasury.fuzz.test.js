@@ -10,7 +10,7 @@ describe("PBMRebateTreasury stateful invariant fuzzing", function () {
   this.timeout(300000);
 
   const toWei = (value) => ethers.parseEther(String(value));
-  const MIN_EPOCH_DURATION = 24 * 60 * 60; // 1 day
+  const MIN_EPOCH_DURATION = 3 * 24 * 60 * 60; // 3 days (D-01)
   const RECALL_DELAY = 30 * 24 * 60 * 60;   // 30 days
   const DISPUTE_TIMEOUT = 30 * 24 * 60 * 60; // 30 days
   const DisputeResolution = { RELEASE_TO_PHARMACY: 0, SEND_TO_PATIENT_FUND: 1, DISMISS: 2 };
@@ -110,11 +110,13 @@ describe("PBMRebateTreasury stateful invariant fuzzing", function () {
     expect(delta, `[Invariant 1 Failed] Non-zero delta (${delta}) after ${actionDescription}`).to.equal(0n);
     expect(expectedBalance, `[Invariant 1 Failed] Balance mismatch after ${actionDescription}`).to.equal(actualBalance);
 
-    // 2. contractBalance == distributionPool + governanceReserve + exclusionRemediationReserve + totalEscrowed + totalFlaggedNormal
+    // 2. contractBalance == sum of all active buckets (including D-02 accruedPatientFund, D-05 bonds, D-06 carry)
     const contractBalance = await token.balanceOf(await treasury.getAddress());
     const distributionPool = await treasury.distributionPool();
     const governanceReserve = await treasury.governanceReserve();
     const exclusionRemediationReserve = await treasury.exclusionRemediationReserve();
+    const accruedPatientFund = await treasury.accruedPatientFund();
+    const r1 = await treasury.ring1State(ethers.ZeroAddress);
     const totalEscrowed = await treasury.totalEscrowed();
     const totalFlaggedNormal = await treasury.totalFlaggedNormal();
 
@@ -122,6 +124,9 @@ describe("PBMRebateTreasury stateful invariant fuzzing", function () {
       distributionPool +
       governanceReserve +
       exclusionRemediationReserve +
+      accruedPatientFund +
+      r1.totalBonds +
+      r1.totalCarried +
       totalEscrowed +
       totalFlaggedNormal;
 

@@ -58,7 +58,7 @@ contract TreasuryFuzzHandler {
     }
 
     function _checkPatientFundMonotonic() internal {
-        uint256 currentBal = token.balanceOf(treasury.patientFund());
+        uint256 currentBal = token.balanceOf(treasury.patientFund()) + treasury.accruedPatientFund();
         if (currentBal < lastPatientFundBalance) {
             patientFundMonotonicBroken = true;
         }
@@ -67,6 +67,12 @@ contract TreasuryFuzzHandler {
 
     function _leaf(address account, uint256 amount) internal pure returns (bytes32) {
         return keccak256(bytes.concat(keccak256(abi.encodePacked(account, amount, amount))));
+    }
+
+    function actFlushPatientFund() external {
+        if (treasury.accruedPatientFund() == 0) return;
+        try treasury.withdrawPatientFund() {} catch {}
+        _checkPatientFundMonotonic();
     }
 
     function actDeposit(uint96 rawAmount) external {
@@ -272,9 +278,13 @@ contract TreasurySolvencyInvariant {
 
     function invariant_bucketConservation() public view {
         uint256 balance = token.balanceOf(address(treasury));
+        (, , , uint256 totalBonds, uint256 totalCarried, , , , ) = treasury.ring1State(address(0));
         uint256 sumBuckets = treasury.distributionPool() +
             treasury.governanceReserve() +
             treasury.exclusionRemediationReserve() +
+            treasury.accruedPatientFund() +
+            totalBonds +
+            totalCarried +
             treasury.totalEscrowed() +
             treasury.totalFlaggedNormal();
 

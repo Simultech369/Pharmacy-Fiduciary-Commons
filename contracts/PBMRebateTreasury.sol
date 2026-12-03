@@ -4,8 +4,8 @@ pragma solidity 0.8.20;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/security/ReentrancyGuard.sol";
 import { Pausable } from "@openzeppelin/contracts/security/Pausable.sol";
-import { AccessControlEnumerable } from "@openzeppelin/contracts/access/AccessControlEnumerable.sol";
-import { TreasuryVerifier } from "./libraries/TreasuryVerifier.sol";
+import { CompactAccessControlEnumerable } from "./libraries/CompactAccessControlEnumerable.sol";
+import { TreasuryVerifier, ClaimAuth } from "./libraries/TreasuryVerifier.sol";
 
 /**
  * @title  PBMRebateTreasury
@@ -15,7 +15,7 @@ import { TreasuryVerifier } from "./libraries/TreasuryVerifier.sol";
  *         auditable, ungameable, and publicly verifiable.
  */
 contract PBMRebateTreasury is
-    AccessControlEnumerable,
+    CompactAccessControlEnumerable,
     ReentrancyGuard,
     Pausable
 {
@@ -231,7 +231,7 @@ contract PBMRebateTreasury is
         string  source;
     }
 
-    RebateDeposit[] public rebateDeposits;
+    RebateDeposit[] private _rebateDeposits;
     uint256 public totalRebateDeposited;
 
     // =========================================================
@@ -502,8 +502,8 @@ contract PBMRebateTreasury is
 
         uint256 depositId = type(uint256).max;
         if (amount >= minIndexed) {
-            depositId = rebateDeposits.length;
-            rebateDeposits.push(RebateDeposit({
+            depositId = _rebateDeposits.length;
+            _rebateDeposits.push(RebateDeposit({
                 depositor: msg.sender,
                 amount:    amount,
                 timestamp: block.timestamp,
@@ -620,15 +620,6 @@ contract PBMRebateTreasury is
         _executeMerkleClaim(msg.sender, msg.sender, amount, eligibleCap, proof, false);
     }
 
-    struct ClaimAuth {
-        address claimant;
-        address recipient;
-        uint256 amount;
-        uint256 eligibleCap;
-        uint256 deadline;
-        bool allowPartial;
-    }
-
     /**
      * @notice Unified routed, gas-relayer EIP-712 (D-03), and cap-bounded partial/carry-forward (D-06) claim.
      * @dev    When msg.sender == auth.claimant and signature.length == 0, executes directly without signature overhead.
@@ -648,19 +639,7 @@ contract PBMRebateTreasury is
 
         if (msg.sender != auth.claimant || signature.length > 0) {
             uint256 nonce = authNonces[auth.claimant];
-            if (
-                !verifier.verifyClaimAuthorization(
-                    currentEpoch,
-                    auth.claimant,
-                    auth.recipient,
-                    auth.amount,
-                    auth.eligibleCap,
-                    nonce,
-                    auth.deadline,
-                    auth.allowPartial,
-                    signature
-                )
-            ) {
+            if (!verifier.verifyClaimAuthorization(currentEpoch, nonce, auth, signature)) {
                 revert InvalidSignature();
             }
             authNonces[auth.claimant] = nonce + 1;
@@ -853,10 +832,10 @@ contract PBMRebateTreasury is
         if (evidenceHash == bytes32(0))           revert ZeroEvidenceHash();
         if (epoch != currentEpoch)                revert CanOnlyFlagCurrentEpoch();
         if (sanctioned[msg.sender])               revert Sanctioned();
-        if (disputeUsedInEpoch[epoch][msg.sender]) revert DisputeAlreadyUsedInEpoch();
         if (amount == 0)                          revert ZeroAmount();
         if (hasClaimed[epoch][msg.sender])        revert AlreadyClaimed();
         if (flaggedAmount[epoch][msg.sender] != 0) revert AlreadyFlagged();
+        if (disputeUsedInEpoch[epoch][msg.sender]) revert DisputeAlreadyUsedInEpoch();
         if (epochEscrow[epoch] < amount)          revert DistributionPoolDepleted();
 
         uint256 newRootClaimed = _verifyRootLeaf(epoch, msg.sender, amount, eligibleCap, proof);
@@ -938,19 +917,13 @@ contract PBMRebateTreasury is
         if (evidenceHash == bytes32(0))         revert ZeroEvidenceHash();
         if (epoch != currentEpoch)              revert CanOnlyFlagCurrentEpoch();
         if (sanctioned[pharmacy])               revert Sanctioned();
-        if (disputeUsedInEpoch[epoch][pharmacy]) revert DisputeAlreadyUsedInEpoch();
         if (hasClaimed[epoch][pharmacy])        revert AlreadyClaimed();
         if (flaggedAmount[epoch][pharmacy] != 0) revert AlreadyFlagged();
+        if (disputeUsedInEpoch[epoch][pharmacy]) revert DisputeAlreadyUsedInEpoch();
         if (amount == 0)                        revert ZeroAmount();
         if (epochMerkleRoot[epoch] == bytes32(0)) revert NoRootForEpoch();
         if (amount > dailyVolumeCap)            revert DailyCapExceeded();
         if (amount > hardAbsoluteVolumeCap)     revert HardCapExceeded();
-
-        if (bond > 0) {
-            _pullExactTokens(pharmacy, bond);
-            _exclusionBonds[epoch][pharmacy] = bond;
-            _totalExclusionBonds            += bond;
-        }
 
         disputeUsedInEpoch[epoch][pharmacy]      = true;
         hasClaimed[epoch][pharmacy]              = true;
@@ -958,6 +931,12 @@ contract PBMRebateTreasury is
         disputeFlaggedTimestamp[epoch][pharmacy] = block.timestamp;
         isExclusionDispute[epoch][pharmacy]      = true;
         totalFlaggedExclusion                   += amount;
+
+        if (bond > 0) {
+            _exclusionBonds[epoch][pharmacy] = bond;
+            _totalExclusionBonds            += bond;
+            _pullExactTokens(pharmacy, bond);
+        }
 
         emit ExclusionClaimFlagged(epoch, pharmacy, amount, evidenceHash);
     }
@@ -986,6 +965,7 @@ contract PBMRebateTreasury is
 
         bool isExclusion = isExclusionDispute[epoch][pharmacy];
 
+        disputeUsedInEpoch[epoch][pharmacy] = false;
         hasClaimed[epoch][pharmacy] = false;
         flaggedAmount[epoch][pharmacy] = 0;
         disputeFlaggedTimestamp[epoch][pharmacy] = 0;
@@ -1143,8 +1123,8 @@ contract PBMRebateTreasury is
     {
         if (!exclusionApproved[epoch][pharmacy]) revert ExclusionApprovalRequired();
 
-        uint256 paidGross;
-        uint256 carriedGross;
+        uint256 paidGross = 0;
+        uint256 carriedGross = 0;
 
         if (allowPartial) {
             if (exclusionRemediationReserve == 0) revert InsufficientExclusionReserve();
@@ -1214,6 +1194,14 @@ contract PBMRebateTreasury is
     // EPOCH MANAGEMENT
     // =========================================================
 
+    function _advanceEpoch(uint256 epoch, uint256 remEscrow) private {
+        emit EpochFinalized(epoch, epochVolume, remEscrow, block.timestamp);
+        unchecked { currentEpoch = epoch + 1; }
+        epochVolume         = 0;
+        epochStartTimestamp = block.timestamp;
+        emit EpochStarted(currentEpoch, block.timestamp);
+    }
+
     function finalizeEpoch() external {
         _onlyRole(COUNCIL_ROLE);
         _requireNotPaused();
@@ -1222,13 +1210,7 @@ contract PBMRebateTreasury is
         if (!_hasReachedDelay(epochStartTimestamp, MIN_EPOCH_DURATION)) revert EpochTooShort();
         if (epochVolume < minimumEpochVolume) revert EpochVolumeTooLow();
 
-        emit EpochFinalized(epoch, epochVolume, epochEscrow[epoch], block.timestamp);
-
-        unchecked { currentEpoch = epoch + 1; }
-        epochVolume         = 0;
-        epochStartTimestamp = block.timestamp;
-
-        emit EpochStarted(currentEpoch, block.timestamp);
+        _advanceEpoch(epoch, epochEscrow[epoch]);
     }
 
     function finalizeStaleEpochForRecall() external {
@@ -1241,14 +1223,9 @@ contract PBMRebateTreasury is
         if (epochVolume >= minimumEpochVolume) revert EpochVolumeMeetsMinimum();
         if (!_hasReachedDelay(publishedAt, RECALL_DELAY)) revert RecallDelayNotElapsed();
 
-        emit StaleEpochFinalizedForRecall(epoch, epochVolume, epochEscrow[epoch], block.timestamp);
-        emit EpochFinalized(epoch, epochVolume, epochEscrow[epoch], block.timestamp);
-
-        unchecked { currentEpoch = epoch + 1; }
-        epochVolume         = 0;
-        epochStartTimestamp = block.timestamp;
-
-        emit EpochStarted(currentEpoch, block.timestamp);
+        uint256 remEscrow = epochEscrow[epoch];
+        emit StaleEpochFinalizedForRecall(epoch, epochVolume, remEscrow, block.timestamp);
+        _advanceEpoch(epoch, remEscrow);
     }
 
     // =========================================================
@@ -1294,7 +1271,6 @@ contract PBMRebateTreasury is
 
     function recoverStaleDistributionPool(address recipient, uint256 amount) external nonReentrant {
         _onlyRole(EXECUTOR_ROLE);
-        if (recipient == address(0)) revert InvalidAddress();
         if (recipient != patientFund) revert InvalidAddress();
         if (amount == 0)             revert ZeroAmount();
         if (epochMerkleRoot[currentEpoch] != bytes32(0)) revert RootAlreadyLive();
@@ -1332,13 +1308,7 @@ contract PBMRebateTreasury is
         delete pendingRoot[epoch];
 
         emit StaleUnrootedEpochSkipped(epoch, msg.sender, block.timestamp);
-        emit EpochFinalized(epoch, epochVolume, 0, block.timestamp);
-
-        unchecked { currentEpoch = epoch + 1; }
-        epochVolume         = 0;
-        epochStartTimestamp = block.timestamp;
-
-        emit EpochStarted(currentEpoch, block.timestamp);
+        _advanceEpoch(epoch, 0);
     }
 
     // =========================================================
@@ -1470,32 +1440,30 @@ contract PBMRebateTreasury is
     // VIEW HELPERS - dashboard and watchdog primitives
     // =========================================================
 
-    struct Ring1State {
-        uint256 minDeposit;
-        uint256 exclusionBond;
-        bool requireCredential;
-        uint256 totalBonds;
-        uint256 totalCarried;
-        uint256 carriedRoot;
-        uint256 carriedExclusion;
-        bool appealOpen;
-        bool trustedIssuer;
-    }
-
     function ring1State(address account)
         external
         view
-        returns (Ring1State memory state)
+        returns (
+            uint256 minDeposit,
+            uint256 exclusionBond,
+            bool requireCredential,
+            uint256 totalBonds,
+            uint256 totalCarried,
+            uint256 carriedRoot,
+            uint256 carriedExclusion,
+            bool appealOpen,
+            bool trustedIssuer
+        )
     {
-        state.minDeposit = _minimumDepositAmount;
-        state.exclusionBond = _exclusionDisputeBond;
-        state.requireCredential = _requireExclusionCredential;
-        state.totalBonds = _totalExclusionBonds;
-        state.totalCarried = _totalCarriedEscrow;
-        state.carriedRoot = _carriedRootAmount[account];
-        state.carriedExclusion = _carriedExclusionAmount[account];
-        state.appealOpen = _appealPending[account];
-        state.trustedIssuer = _trustedCredentialIssuers[account];
+        minDeposit = _minimumDepositAmount;
+        exclusionBond = _exclusionDisputeBond;
+        requireCredential = _requireExclusionCredential;
+        totalBonds = _totalExclusionBonds;
+        totalCarried = _totalCarriedEscrow;
+        carriedRoot = _carriedRootAmount[account];
+        carriedExclusion = _carriedExclusionAmount[account];
+        appealOpen = _appealPending[account];
+        trustedIssuer = _trustedCredentialIssuers[account];
     }
 
     function unclaimedForEpoch(uint256 epoch)
@@ -1617,7 +1585,7 @@ contract PBMRebateTreasury is
         view
         returns (uint256)
     {
-        return rebateDeposits.length;
+        return _rebateDeposits.length;
     }
 
     /// @notice Returns a single rebate deposit record by index.
@@ -1632,8 +1600,8 @@ contract PBMRebateTreasury is
             string memory source
         )
     {
-        if (index >= rebateDeposits.length) revert OutOfRange();
-        RebateDeposit storage d = rebateDeposits[index];
+        if (index >= _rebateDeposits.length) revert OutOfRange();
+        RebateDeposit storage d = _rebateDeposits[index];
         return (d.depositor, d.amount, d.timestamp, d.source);
     }
 

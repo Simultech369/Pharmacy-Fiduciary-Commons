@@ -3,6 +3,15 @@ pragma solidity 0.8.20;
 
 import { MerkleProof } from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 
+struct ClaimAuth {
+    address claimant;
+    address recipient;
+    uint256 amount;
+    uint256 eligibleCap;
+    uint256 deadline;
+    bool allowPartial;
+}
+
 /**
  * @title  TreasuryVerifier
  * @author Pharmacy Fiduciary Commons
@@ -12,6 +21,8 @@ import { MerkleProof } from "@openzeppelin/contracts/utils/cryptography/MerklePr
  *         PBMRebateTreasury remains comfortably within the EIP-170 24,576-byte runtime limit.
  */
 contract TreasuryVerifier {
+    error InvalidTreasuryAddress();
+
     bytes32 private constant EIP712_DOMAIN_TYPEHASH = keccak256(
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"
     );
@@ -31,6 +42,7 @@ contract TreasuryVerifier {
     bytes32 private immutable _cachedTreasuryDomainSeparator;
 
     constructor(address _treasury) {
+        if (_treasury == address(0)) revert InvalidTreasuryAddress();
         treasury = _treasury;
         _cachedChainId = block.chainid;
         _cachedTreasuryDomainSeparator = _buildDomainSeparator(_treasury);
@@ -69,32 +81,27 @@ contract TreasuryVerifier {
 
     function verifyClaimAuthorization(
         uint256 epoch,
-        address claimant,
-        address recipient,
-        uint256 amount,
-        uint256 eligibleCap,
         uint256 nonce,
-        uint256 deadline,
-        bool allowPartial,
+        ClaimAuth calldata auth,
         bytes calldata signature
     ) external view returns (bool) {
         bytes32 structHash = keccak256(
             abi.encode(
                 CLAIM_AUTH_TYPEHASH,
                 epoch,
-                claimant,
-                recipient,
-                amount,
-                eligibleCap,
+                auth.claimant,
+                auth.recipient,
+                auth.amount,
+                auth.eligibleCap,
                 nonce,
-                deadline,
-                allowPartial
+                auth.deadline,
+                auth.allowPartial
             )
         );
         bytes32 digest = keccak256(
             abi.encodePacked("\x19\x01", treasuryDomainSeparator(), structHash)
         );
-        return _isValidSignature(claimant, digest, signature);
+        return _isValidSignature(auth.claimant, digest, signature);
     }
 
     function verifyExclusionCredential(
