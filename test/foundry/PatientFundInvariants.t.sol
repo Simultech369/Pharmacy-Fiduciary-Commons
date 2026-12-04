@@ -33,6 +33,18 @@ contract PatientFundFuzzHandler {
     uint256 public cumulativeFreshCouncilContributed;
     uint256 public cumulativeCouncilRefunded;
 
+    // Ghost counters tracking non-reverting handler completions
+    uint256 public ghost_startRoundOk;
+    uint256 public ghost_routePatientFundsOk;
+    uint256 public ghost_topUpSolvencyOk;
+    uint256 public ghost_claimSubordinatedOk;
+    uint256 public ghost_castVoteOk;
+    uint256 public ghost_depletionOk;
+    uint256 public ghost_finalizeRoundOk;
+    uint256 public ghost_claimFullOk;
+    uint256 public ghost_claimPartialOk;
+    uint256 public ghost_reclaimOk;
+
     mapping(uint256 => uint256) public lastObservedRoundDeficit;
 
     constructor(
@@ -78,6 +90,7 @@ contract PatientFundFuzzHandler {
         token.approve(address(pb), freshAmount);
         vm.prank(council);
         try pb.startRound(freshAmount) {
+            ghost_startRoundOk += 1;
             cumulativeFreshCouncilContributed += freshAmount;
             uint256 nextRound = pb.currentRound();
             vm.prank(council);
@@ -99,6 +112,7 @@ contract PatientFundFuzzHandler {
         vm.prank(patientSink);
         token.transfer(address(pb), amount);
         pb.refreshSolvencyDebt();
+        ghost_routePatientFundsOk += 1;
         _recordRoundDeficitMonotonic(pb.currentRound());
     }
 
@@ -106,11 +120,13 @@ contract PatientFundFuzzHandler {
         uint256 amount = (uint256(rawAmount) % 10_000 ether) + 1 ether;
         if (token.balanceOf(council) < amount) return;
 
+        uint256 roundId = pb.currentRound();
         vm.prank(council);
         token.approve(address(pb), amount);
         vm.prank(council);
-        try pb.topUpSolvency(amount, pb.currentRound()) {
-            _recordRoundDeficitMonotonic(pb.currentRound());
+        try pb.topUpSolvency(amount, roundId) {
+            ghost_topUpSolvencyOk += 1;
+            _recordRoundDeficitMonotonic(roundId);
         } catch {}
     }
 
@@ -120,6 +136,7 @@ contract PatientFundFuzzHandler {
         try pb.claimSubordinatedCouncilRefund() {
             uint256 afterBal = token.balanceOf(council);
             if (afterBal > beforeBal) {
+                ghost_claimSubordinatedOk += 1;
                 cumulativeCouncilRefunded += (afterBal - beforeBal);
             }
             if (cumulativeCouncilRefunded > cumulativeFreshCouncilContributed) {
@@ -136,15 +153,21 @@ contract PatientFundFuzzHandler {
 
         if ((voteMask & 1) != 0 && !pb.hasVoted(roundId, voterA, 0)) {
             vm.prank(voterA);
-            try pb.castVote(roundId, 0) {} catch {}
+            try pb.castVote(roundId, 0) {
+                ghost_castVoteOk += 1;
+            } catch {}
         }
         if ((voteMask & 2) != 0 && !pb.hasVoted(roundId, voterA, 1)) {
             vm.prank(voterA);
-            try pb.castVote(roundId, 1) {} catch {}
+            try pb.castVote(roundId, 1) {
+                ghost_castVoteOk += 1;
+            } catch {}
         }
         if ((voteMask & 4) != 0 && !pb.hasVoted(roundId, voterB, 0)) {
             vm.prank(voterB);
-            try pb.castVote(roundId, 0) {} catch {}
+            try pb.castVote(roundId, 0) {
+                ghost_castVoteOk += 1;
+            } catch {}
         }
     }
 
@@ -158,6 +181,7 @@ contract PatientFundFuzzHandler {
 
         token.burn(address(pb), burnAmount);
         uint256 debtAfter = pb.refreshSolvencyDebt();
+        ghost_depletionOk += 1;
 
         if (shortfallBefore > 0 && debtAfter < debtBefore) {
             underfundedDebtDecreased = true;
@@ -174,6 +198,7 @@ contract PatientFundFuzzHandler {
         uint256 councilBefore = token.balanceOf(council);
         vm.prank(council);
         try pb.finalizeRound(roundId) {
+            ghost_finalizeRoundOk += 1;
             uint256 councilAfter = token.balanceOf(council);
             uint256 refundedCouncil = councilAfter >= councilBefore ? councilAfter - councilBefore : 0;
             cumulativeCouncilRefunded += refundedCouncil;
@@ -199,14 +224,17 @@ contract PatientFundFuzzHandler {
             vm.warp(block.timestamp + 91 days);
             vm.prank(council);
             try pb.reclaimUnclaimedMatchShare(roundId, projectId) {
+                ghost_reclaimOk += 1;
                 _recordRoundDeficitMonotonic(roundId);
             } catch {}
         } else if (partialMode) {
             try pb.claimMatchSharePartial(roundId, projectId) {
+                ghost_claimPartialOk += 1;
                 _recordRoundDeficitMonotonic(roundId);
             } catch {}
         } else {
             try pb.claimMatchShare(roundId, projectId) {
+                ghost_claimFullOk += 1;
                 _recordRoundDeficitMonotonic(roundId);
             } catch {}
         }
@@ -217,7 +245,8 @@ contract PatientFundFuzzHandler {
  * @title PatientFundInvariants
  * @notice Stateful property invariant tests for PatientFundParticipatoryBudgeting.
  *         Verifies balance reserves, solvency debt non-negativity, senior patient-liquidity
- *         isolation from subordinated council refunds, and zero-vote patient-fund retention.
+ *         isolation from subordinated council refunds, zero-vote patient-fund retention,
+ *         and non-zero ghost-counter reachability across all handler paths.
  */
 contract PatientFundInvariants {
     PatientFundParticipatoryBudgeting public pb;
@@ -298,5 +327,64 @@ contract PatientFundInvariants {
                 <= handler.cumulativeFreshCouncilContributed(),
             "Council refunded + subordinated exceeds cumulative fresh pool"
         );
+    }
+
+    // Invariant 4: Successful startRound/finalizeRound ghost counters match on-chain round progression
+    function invariant_ghostRoundCorrespondence() public view {
+        require(pb.currentRound() == handler.ghost_startRoundOk(), "Ghost startRound count mismatch");
+        require(handler.ghost_finalizeRoundOk() <= handler.ghost_startRoundOk(), "Finalized exceeds started");
+    }
+
+    // Fuzz proof that try/catch handler actions genuinely execute without silently swallowing reverts
+    function testFuzz_ghostCounterPathCoverage(uint64 rawPool, uint64 rawExtra) public {
+        handler.actStartRound(rawPool);
+        handler.actCastVotes(3);
+        handler.actFinalizeRound();
+
+        handler.actSimulateUnderfundedDepletion(type(uint64).max);
+        handler.actClaimOrReclaim(0, 0, false, true);
+
+        while (pb.currentSolvencyShortfall() > 0) {
+            handler.actTopUpSolvency(type(uint96).max);
+        }
+
+        handler.actStartRound(rawExtra);
+        handler.actCastVotes(1);
+        handler.actFinalizeRound();
+
+        handler.actClaimOrReclaim(0, 1, true, false);
+        if (pb.roundProjectShares(1, 0) > 0) {
+            handler.actClaimOrReclaim(0, 0, false, false);
+        }
+        handler.actClaimOrReclaim(1, 0, false, false);
+        handler.actRouteExternalPatientFunds(rawExtra);
+
+        // Zero-vote round under depletion exercises subordinated refund accounting
+        handler.actStartRound(100 ether);
+        handler.actSimulateUnderfundedDepletion(type(uint64).max);
+        handler.actFinalizeRound();
+        while (pb.currentSolvencyShortfall() > 0) {
+            handler.actTopUpSolvency(type(uint96).max);
+        }
+        handler.actTopUpSolvency(type(uint96).max);
+        if (pb.claimableSubordinatedRefund() > 0) {
+            handler.actClaimSubordinatedCouncilRefund();
+            require(handler.ghost_claimSubordinatedOk() > 0, "Subordinated refund claim did not succeed");
+        }
+
+        require(handler.ghost_startRoundOk() >= 3, "startRound ghost not exercised");
+        require(handler.ghost_castVoteOk() >= 3, "castVote ghost not exercised");
+        require(handler.ghost_finalizeRoundOk() >= 3, "finalizeRound ghost not exercised");
+        require(handler.ghost_depletionOk() >= 2, "depletion ghost not exercised");
+        require(handler.ghost_claimPartialOk() >= 1, "partial claim ghost not exercised");
+        require(handler.ghost_topUpSolvencyOk() >= 1, "topUpSolvency ghost not exercised");
+        require(handler.ghost_reclaimOk() >= 1, "reclaim ghost not exercised");
+        require(handler.ghost_claimFullOk() >= 1, "full claim ghost not exercised");
+        require(handler.ghost_routePatientFundsOk() >= 1, "routePatientFunds ghost not exercised");
+
+        invariant_total_debt_non_negative();
+        invariant_balance_covers_shares_or_debt();
+        invariant_zero_vote_recycled_funds_stay_in_sink();
+        invariant_ghostRoundCorrespondence();
     }
 }
