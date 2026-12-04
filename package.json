@@ -1,12 +1,13 @@
 {
   "name": "pbmrebatetreasuryfinal",
   "version": "1.0.0",
-  "description": "Anti-extractive fiduciary commons prototype reclaiming captured pharmaceutical rebate surplus for independent community pharmacies and patient-governed funds (unaudited).",
+  "description": "Anti-extractive fiduciary commons prototype reclaiming captured pharmaceutical rebate surplus via voluntary pass-through accounting, Merkle claim proofs, and patient-governed funds (unaudited).",
   "main": "index.js",
   "engines": {
     "node": "20.x || 22.x"
   },
   "scripts": {
+    "setup:dev": "bash scripts/bootstrap-dev.sh",
     "test": "hardhat test",
     "compile": "hardhat compile",
     "test:security": "hardhat test test/PBMRebateTreasury.security.test.js",
