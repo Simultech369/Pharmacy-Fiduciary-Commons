@@ -5,6 +5,7 @@ artifacts/
 typechain-types/
 coverage/
 coverage.json
+.hardhat-cache/
 .hh-cache/
 .npm-cache/
 # Generated dashboard output stays ignored except public static doc copies that

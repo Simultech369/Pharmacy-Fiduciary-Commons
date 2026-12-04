@@ -96,7 +96,12 @@ For the complete risk vectors and safety architectures, see:
 
 ## Payout Token Assumption
 
-Treasury accounting assumes the configured payout token is a standard, non-rebasing, non-deflationary ERC-20 with no fee-on-transfer behavior. Deposits and reserve funding are accounted by the requested transfer amount, so production deployments must not use tokens whose received balance can differ from the transfer amount.
+Treasury and patient-fund inbound token pulls (`_pullExactTokens` and `_pullExactMatchingTokens`) compare contract balance before and after `transferFrom` and revert with `TokenTransferAmountMismatch` on fee-on-transfer or short-paid transfers. However, custody accounting still assumes the configured payout token is a standard, non-rebasing ERC-20 that does not mutate balances asynchronously between deposit and claim (e.g., negative rebases or admin balance seizures).
+
+## Compiler & Dependency Pinning Rationale
+
+- **`@openzeppelin/contracts` pinned to exact `4.9.6`**: Exact-pinned (no caret) to the final audited OpenZeppelin v4 LTS release. Migrating to OpenZeppelin v5 would alter custom-error selectors, `AccessControl` storage/override patterns, and `Pausable`/`ReentrancyGuard` import paths without changing domain guarantees (`LRN-014`).
+- **Solidity `0.8.20` with `evmVersion: "paris"` and `viaIR: true` (`runs: 1`)**: Pinned to `0.8.20` targeting `paris` to avoid `PUSH0` opcode incompatibilities on L2/EVM environments that lag Shanghai, while `viaIR: true` eliminates stack-depth bottlenecks in multi-bucket dispute settlement and keeps `PBMRebateTreasury` within the 24,576-byte EIP-170 runtime limit.
 
 ## Stale Distribution Recovery
 

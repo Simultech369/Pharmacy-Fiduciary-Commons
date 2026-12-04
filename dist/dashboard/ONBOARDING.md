@@ -17,13 +17,13 @@ Prerequisites: Node.js 20 LTS or 22 LTS and npm.
 
 On Windows PowerShell, prefer `npm.cmd` when script execution policy blocks `npm`.
 
-1. Install reproducible dependencies:
+1. Install reproducible dependencies (or run `npm run setup:dev` on Linux/macOS/WSL to also install optional Python Z3 & Slither verifiers):
 
 ```bash
 npm.cmd ci
 ```
 
-2. Run the local demo path:
+2. Run the local demo path (narrow end-to-end happy path: voluntary `depositRebate` → co-signed Merkle root → pharmacy `claim` → portability JSON export & offline `verify:export` → labeled receipt):
 
 ```bash
 npm.cmd run demo:local
@@ -91,7 +91,7 @@ The prototype shows a rebate distribution pool where pharmacy claims are committ
 
 What it does today:
 - Local contract tests cover deposits, claims, daily caps, dispute flagging, recall timing, and accounting boundaries.
-- **Dispute Tolling & Retraction Safeguard**: Flagged claims (`flagClaim()` / `flagExclusionDispute()`) lock disputed funds in reserve during an active resolution window. If the council does not resolve the dispute within `DISPUTE_TIMEOUT` (30 days), the pharmacy can invoke `retractDispute()` to safely reclaim its posture, preventing hostile PBMs or councils from silently burying claims.
+- **Dispute Tolling & Retraction Safeguard**: Flagged claims (`flagClaim()` / `flagExclusion()` / `flagExclusionWithCredential()`) lock disputed funds in reserve during an active resolution window. If the council does not resolve a normal claim dispute within `DISPUTE_TIMEOUT` (30 days), the pharmacy can invoke `retractClaimDispute()` to safely reclaim its posture, preventing hostile PBMs or councils from silently burying claims.
 
 What it does not do: guarantee drug supply, physical inventory, reimbursement law compliance, or production custody safety.
 
