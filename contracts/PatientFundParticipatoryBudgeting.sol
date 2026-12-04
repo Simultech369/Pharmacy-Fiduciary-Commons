@@ -83,6 +83,9 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     uint256 public totalDebt;
     uint256 public subordinatedCouncilRefund;
     uint256 public claimableSubordinatedRefund;
+    /// @notice Timestamp of the most recent transition from underbacked (`totalDebt > 0`) back to full
+    ///         senior solvency (`outstanding == 0`). Intentionally global across all rounds so any
+    ///         fund-wide solvency dip and cure restarts the full 90-day funded claim window in patients' favor.
     uint256 public lastFullSolvencyTimestamp;
     uint256 public seniorUnclaimedRound = 1;
     uint256 public maxShortfallForNewRound = type(uint256).max;
@@ -682,13 +685,13 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     function _advanceSeniorRound() internal {
         uint256 maxR = currentRound;
         uint256 cursor = seniorUnclaimedRound;
-        if (cursor < 1) {
+        if (cursor == 0) {
             cursor = 1;
         }
         while (
             cursor <= maxR &&
             rounds[cursor].finalizedAt > 0 &&
-            roundUnclaimedTotal[cursor] < 1
+            roundUnclaimedTotal[cursor] == 0
         ) {
             unchecked {
                 cursor += 1;
@@ -850,7 +853,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         }
 
         uint256 patientBal = _patientAvailableLiquidity();
-        if (!(patientBal > 0)) {
+        if (patientBal == 0) {
             emit LowBalanceDetected(share, 0);
             revert InsufficientContractBalance(share, 0);
         }
@@ -876,6 +879,8 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
      * @notice Reclaims an unclaimed finalized project share after a full 90-day FUNDED claim window (`SD-04`).
      * @dev    Tolls reclaim whenever the share is currently unpayable (`patientBal < share`) or within
      *         90 days of solvency restoration (`max(r.finalizedAt, lastFullSolvencyTimestamp)`).
+     *         `lastFullSolvencyTimestamp` is intentionally global across rounds so any fund-wide solvency
+     *         dip and cure restarts the full 90-day window for all finalized rounds in patients' favor.
      */
     function reclaimUnclaimedMatchShare(uint256 roundId, uint256 projectId)
         external
@@ -921,15 +926,38 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
     }
 
     /**
-     * @notice Explicit solvency & subordinated-refund top-up (`SD-09` + `SD-03` + `SD-07`).
-     * @dev    Senior patient shortfall is cured first (`causalTopUp = true`); any excess up to
-     *         unfunded `subordinatedCouncilRefund` unlocks `claimableSubordinatedRefund`.
-     *         Passive `token.transfer` inflows never unlock council refunds and remain 100% patient-bound.
+     * @notice Explicit patient-bound solvency top-up (`SD-09` + `SD-07`), defaulting `fundSubordinated` to `false`.
+     * @dev    Cures senior patient shortfall (`causalTopUp = true`) and keeps 100% of any excess with patients
+     *         without unlocking `claimableSubordinatedRefund`. Call the 3-argument overload with
+     *         `fundSubordinated = true` only when intentionally funding council's subordinated refund.
      */
     function topUpSolvency(uint256 amount, uint256 roundId)
         external
         nonReentrant
         whenNotPaused
+        returns (uint256 patientShortfallCured, uint256 councilSubordinatedFunded)
+    {
+        return _topUpSolvency(amount, roundId, false);
+    }
+
+    /**
+     * @notice Explicit solvency top-up with opt-in `fundSubordinated` flag (`SD-09` + `SD-03` + `SD-07`).
+     * @dev    Senior patient shortfall is always cured 100% first (`causalTopUp = true`). Only when
+     *         `fundSubordinated == true` does remaining excess up to unfunded `subordinatedCouncilRefund`
+     *         unlock `claimableSubordinatedRefund`; otherwise all excess remains patient-bound.
+     *         Passive `token.transfer` inflows never unlock council refunds and remain 100% patient-bound.
+     */
+    function topUpSolvency(uint256 amount, uint256 roundId, bool fundSubordinated)
+        external
+        nonReentrant
+        whenNotPaused
+        returns (uint256 patientShortfallCured, uint256 councilSubordinatedFunded)
+    {
+        return _topUpSolvency(amount, roundId, fundSubordinated);
+    }
+
+    function _topUpSolvency(uint256 amount, uint256 roundId, bool fundSubordinated)
+        internal
         returns (uint256 patientShortfallCured, uint256 councilSubordinatedFunded)
     {
         if (amount == 0) revert ZeroAmount();
@@ -949,11 +977,13 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         uint256 shortAfter = _syncSolvencyDebtWithCause(effRound, req, expectedPatientAfter, true);
         patientShortfallCured = shortBefore - shortAfter;
 
-        uint256 remainingTopUp = amount - patientShortfallCured;
-        uint256 unfundedSub = subordinatedCouncilRefund - claimableSubordinatedRefund;
-        if (remainingTopUp > 0 && unfundedSub > 0) {
-            councilSubordinatedFunded = remainingTopUp <= unfundedSub ? remainingTopUp : unfundedSub;
-            claimableSubordinatedRefund += councilSubordinatedFunded;
+        if (fundSubordinated) {
+            uint256 remainingTopUp = amount - patientShortfallCured;
+            uint256 unfundedSub = subordinatedCouncilRefund - claimableSubordinatedRefund;
+            if (remainingTopUp > 0 && unfundedSub > 0) {
+                councilSubordinatedFunded = remainingTopUp <= unfundedSub ? remainingTopUp : unfundedSub;
+                claimableSubordinatedRefund += councilSubordinatedFunded;
+            }
         }
 
         emit SolvencyToppedUp(msg.sender, effRound, amount, patientShortfallCured, councilSubordinatedFunded);
@@ -963,7 +993,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
 
     /**
      * @notice Allows council to withdraw subordinated fresh/dust refunds ONLY after explicit
-     *         `topUpSolvency` has cured 100% of senior community/patient obligations (`SD-02` & `SD-03`).
+     *         opt-in `topUpSolvency(..., true)` has cured 100% of senior community/patient obligations (`SD-02` & `SD-03`).
      */
     function claimSubordinatedCouncilRefund()
         external
@@ -979,7 +1009,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
         uint256 rawBal = token.balanceOf(address(this));
         uint256 maxSafe = rawBal > seniorReq ? rawBal - seniorReq : 0;
         paid = claimable <= maxSafe ? claimable : maxSafe;
-        if (!(paid > 0)) {
+        if (paid == 0) {
             revert InsufficientSolvencyBalance(seniorReq + 1, rawBal);
         }
 
@@ -1231,7 +1261,7 @@ contract PatientFundParticipatoryBudgeting is AccessControl, EIP712, Pausable, R
             totalDebt = outstanding;
             emit DebtSettled(roundId, settled);
             emit ShortfallReduced(roundId, settled, outstanding, causalTopUp);
-            if (wasUnderbacked && actual >= required) {
+            if (wasUnderbacked && outstanding == 0) {
                 lastFullSolvencyTimestamp = block.timestamp;
             }
         }
