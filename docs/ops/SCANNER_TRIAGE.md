@@ -108,7 +108,15 @@ Production high/medium entries:
   - Disposition: accepted empty-balance guard.
   - Rationale: this is a direct no-op guard before a forced-ETH recovery sweep. It does not compare application state for randomness, authorization, or economic thresholds.
 
-- `reentrancy-balance`: `PBMRebateTreasury._pullExactTokens` (shared inbound helper for `depositRebate`, `fundExclusionRemediation`, and bonded `flagExclusion`) and `PatientFundParticipatoryBudgeting._pullExactMatchingTokens` (shared inbound helper for `_startRound` and `topUpSolvency`).
+- `incorrect-equality`: `PatientFundParticipatoryBudgeting` zero/sentinel checks (`_startRound`, `requiredSolvencyBalance`, `_advanceSeniorRound`, `claimMatchSharePartial`, `claimSubordinatedCouncilRefund`, `_syncSolvencyDebtWithCause`).
+  - Disposition: accepted explicit zero-guard and state-transition checks (preferred over syntactic `< 1` or `!(x > 0)` detector evasion).
+  - Rationale:
+    - `_startRound` / `requiredSolvencyBalance`: check internal accounting state (`currentRound == 0`, active round enum / zero-obligation sentinels), not manipulable external balances.
+    - `_advanceSeniorRound`: advances `seniorUnclaimedRound` only when `roundUnclaimedTotal[cursor] == 0` (internal accounting counter that decrements monotonically down to `0` on claims/reclaims).
+    - `claimMatchSharePartial` / `claimSubordinatedCouncilRefund`: revert when `patientBal == 0` or `paid == 0` (exact zero-payout guard after bounded `min(...)` clamping; any `>= 1` wei balance proceeds safely).
+    - `_syncSolvencyDebtWithCause`: updates `lastFullSolvencyTimestamp = block.timestamp` when `wasUnderbacked && outstanding == 0`, where `outstanding` is already clamped to `required > actual ? required - actual : 0` (so `outstanding == 0` is mathematically equivalent to `actual >= required`).
+
+- `reentrancy-balance`: `PBMRebateTreasury._pullExactTokens` (shared inbound helper for `depositRebate`, `fundExclusionRemediation`, and bonded `flagExclusion`) and `PatientFundParticipatoryBudgeting._pullExactMatchingTokens` (shared inbound helper for `_startRound` and `_topUpSolvency`).
   - Disposition: intentional receive-delta guards, mitigated and regression-tested.
   - Rationale: `_pullExactTokens` and `_pullExactMatchingTokens` read token balance before `transferFrom` and compare it after `transferFrom` to reject fee-on-transfer, rebasing, or otherwise short-paid inbound transfers (`TokenTransferAmountMismatch`). All callers are `nonReentrant`, and transaction rollback reverts any effects on mismatch.
   - Regression: `test/PBMRebateTreasury.delta.test.js` proves treasury deposits and remediation funding reject short-paid fee-on-transfer tokens. `test/PatientFundParticipatoryBudgeting.test.js` proves matching-pool funding and `topUpSolvency` reject fee-on-transfer tokens.

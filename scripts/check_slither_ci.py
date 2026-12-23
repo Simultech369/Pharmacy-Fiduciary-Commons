@@ -28,6 +28,10 @@ TRIAGED_HIGH_MEDIUM = {
     ("Medium", "incorrect-equality", "PBMRebateTreasury", "sweepETH"),
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "_startRound"),
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "requiredSolvencyBalance"),
+    ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "_advanceSeniorRound"),
+    ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "claimMatchSharePartial"),
+    ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "claimSubordinatedCouncilRefund"),
+    ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "_syncSolvencyDebtWithCause"),
 }
 
 

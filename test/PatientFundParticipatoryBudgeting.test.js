@@ -1786,7 +1786,44 @@ describe("PatientFundParticipatoryBudgeting", function () {
       expect(await pb.recycledMatchingPool()).to.equal(toWei("800"));
     });
 
-    it("subordinates council zero-vote/dust refunds behind senior community shares and isolates passive patient inflows (SD-02, SD-03, SD-08)", async function () {
+    it("resets the 90-day reclaim window globally across earlier finalized rounds after any fund-wide shortfall and cure (patient-favoring SD-04)", async function () {
+      // Round 1 finalized at T0 (800 Alpha, 200 Beta)
+      await pb.connect(council).finalizeRound(1n);
+
+      // Advance 60 funded days (only 30 days left on Round 1's initial 90-day clock)
+      await ethers.provider.send("evm_increaseTime", [60 * 24 * 60 * 60]);
+      await ethers.provider.send("evm_mine");
+
+      // Open & finalize Round 2 with 500 share for recipientB
+      await pb.connect(council).startRound(toWei("500"));
+      await pb.connect(council).registerVoter(2n, voters[0].address, true);
+      await pb.connect(council).registerProject(2n, "Round 2 Clinic", recipientB.address);
+      await pb.connect(voters[0]).castVote(2n, 0n);
+      await pb.connect(council).finalizeRound(2n);
+
+      // Brief fund-wide shortfall and immediate cure at T0 + 60d updates global lastFullSolvencyTimestamp
+      await token.burn(await pb.getAddress(), toWei("100"));
+      await pb.connect(council).topUpSolvency(toWei("100"), 2n);
+      expect(await pb.currentSolvencyShortfall()).to.equal(0n);
+
+      // Advance 40 more days (T0 + 100d > 90d since Round 1 finalizedAt, but only 40d since global cure)
+      await ethers.provider.send("evm_increaseTime", [40 * 24 * 60 * 60]);
+      await ethers.provider.send("evm_mine");
+
+      // Patient-favoring global clock blocks reclaiming Round 1 until 90 full days after the cure
+      await expectRevert(
+        pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n),
+        "ReclaimGracePeriodNotElapsed"
+      );
+
+      // After the remaining 51 days (91 days post-cure), Round 1 reclaim succeeds
+      await ethers.provider.send("evm_increaseTime", [51 * 24 * 60 * 60]);
+      await ethers.provider.send("evm_mine");
+      await pb.connect(council).reclaimUnclaimedMatchShare(1n, 0n);
+      expect(await pb.recycledMatchingPool()).to.equal(toWei("800"));
+    });
+
+    it("subordinates council zero-vote/dust refunds behind senior community shares and isolates passive + default top-up patient inflows (SD-02, SD-03, SD-08, SD-09)", async function () {
       // Finalize Round 1 (1000 senior unclaimed shares: 800 Alpha, 200 Beta)
       await pb.connect(council).finalizeRound(1n);
 
@@ -1827,16 +1864,31 @@ describe("PatientFundParticipatoryBudgeting", function () {
 
       // SD-03 Fiduciary Isolation: passive patient-fund transfers (e.g. PBMRebateTreasury.withdrawPatientFund)
       // NEVER unlock subordinated council refunds
-      await token.mint(attacker.address, toWei("500"));
+      await token.mint(attacker.address, toWei("900"));
       await token.connect(attacker).transfer(await pb.getAddress(), toWei("500"));
       expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
+
+      // Default 2-arg topUpSolvency(amount, roundId) and explicit 3-arg (..., false) keep 100% of third-party
+      // funds with patients and NEVER unlock council's subordinated refund
+      await token.connect(attacker).approve(await pb.getAddress(), toWei("400"));
+      const donorDefaultTx = await pb.connect(attacker)["topUpSolvency(uint256,uint256)"](toWei("300"), 2n);
+      const donorDefaultReceipt = await donorDefaultTx.wait();
+      const donorDefaultLog = donorDefaultReceipt.logs
+        .map((l) => pb.interface.parseLog(l))
+        .find((p) => p?.name === "SolvencyToppedUp");
+      expect(donorDefaultLog.args.councilSubordinatedFunded).to.equal(0n);
+      expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
+
+      await pb.connect(attacker)["topUpSolvency(uint256,uint256,bool)"](toWei("100"), 2n, false);
+      expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
+
       await expectRevert(
         pb.connect(council).claimSubordinatedCouncilRefund(),
         "ZeroAmount"
       );
 
-      // Explicit topUpSolvency unlocks subordinated council refund without touching passive patient funds
-      await pb.connect(council).topUpSolvency(toWei("900"), 2n);
+      // Explicit opt-in topUpSolvency(..., true) unlocks subordinated council refund without touching patient funds
+      await pb.connect(council)["topUpSolvency(uint256,uint256,bool)"](toWei("900"), 2n, true);
       expect(await pb.claimableSubordinatedRefund()).to.equal(toWei("900"));
 
       const councilBeforeSubClaim = await token.balanceOf(council.address);
@@ -1846,10 +1898,10 @@ describe("PatientFundParticipatoryBudgeting", function () {
       expect(await pb.subordinatedCouncilRefund()).to.equal(0n);
       expect(await pb.claimableSubordinatedRefund()).to.equal(0n);
 
-      // Remaining balance holds Project Beta's 200 + passive patient 500 = 700
-      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("700"));
+      // Remaining balance holds Project Beta's 200 + passive patient 500 + donor patient-bound top-ups 400 = 1100
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("1100"));
       await pb.claimMatchShare(1n, 1n);
-      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("500"));
+      expect(await token.balanceOf(await pb.getAddress())).to.equal(toWei("900"));
     });
 
     it("enforces senior-round claim priority and supports partial claims during shortfall (SD-01)", async function () {
