@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**Anti-extractive fiduciary commons prototype reclaiming captured pharmaceutical rebate surplus for independent community pharmacies and patient-governed funds.**
+**Anti-extractive fiduciary commons prototype reclaiming captured pharmaceutical rebate surplus via voluntary pass-through accounting, Merkle claim proofs, and patient-governed funds.**
 
 ![CI](https://github.com/Simultech369/Pharmacy-Fiduciary-Commons/actions/workflows/test.yml/badge.svg)
 ![Audit](https://img.shields.io/badge/audit-not%20audited-dc2626?style=flat)

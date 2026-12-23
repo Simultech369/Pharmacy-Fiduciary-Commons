@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T18:40:33.131Z",
+  "generatedAt": "2026-12-04T18:58:03.633Z",
   "source": "dashboard",
   "warning": "Static dashboard build only. Do not publish without running check:frontend.",
   "files": [
@@ -35,8 +35,8 @@
     },
     {
       "path": "ONBOARDING.md",
-      "bytes": 7300,
-      "sha256": "9d09c0e1c7afa6d95350ecc6bd99b89692d05461878de36b66ce9827f812b132"
+      "bytes": 7625,
+      "sha256": "0b186040331a41abe0c5aaf33e76a16a9de369179b49fd6a2f9dfbf1028bc52e"
     },
     {
       "path": "NEXT.md",
@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 25605,
-      "sha256": "2d4029ecfa8d8f26485e71c2c1e3557a285481c492917721f464ec2377242037"
+      "bytes": 25628,
+      "sha256": "99c19e6242bf79e6772cf692fcc39fff83ec2bd7a4569e33092997d18402a9ff"
     },
     {
       "path": "PRIVACY.md",
