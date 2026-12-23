@@ -133,5 +133,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Foundry stateful invariant suite
-        run: forge test --match-path "test/foundry/*.t.sol" -vv
+      - name: Run Foundry stateful invariants & publish summary
+        run: python3 scripts/run_foundry_ci.py
+
+      - name: Upload Foundry invariant report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: foundry-invariants-report
+          path: |
+            cache/foundry-invariants-report.txt
+            cache/FOUNDRY_SUMMARY.md

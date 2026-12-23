@@ -32,6 +32,16 @@ contract TreasuryFuzzHandler {
     uint256 public lastPatientFundBalance;
     bool public patientFundMonotonicBroken;
 
+    // Ghost counters tracking non-reverting handler completions
+    uint256 public ghost_flushPatientFundOk;
+    uint256 public ghost_depositOk;
+    uint256 public ghost_publishRootOk;
+    uint256 public ghost_claimAOk;
+    uint256 public ghost_flagAndResolveBOk;
+    uint256 public ghost_finalizeEpochOk;
+    uint256 public ghost_recallUnclaimedOk;
+    uint256 public ghost_ratchetHardCapOk;
+
     mapping(uint256 => uint256) public epochLeafAmountA;
     mapping(uint256 => uint256) public epochLeafAmountB;
     mapping(uint256 => bytes32) public epochSiblingForA;
@@ -71,7 +81,9 @@ contract TreasuryFuzzHandler {
 
     function actFlushPatientFund() external {
         if (treasury.accruedPatientFund() == 0) return;
-        try treasury.withdrawPatientFund() {} catch {}
+        try treasury.withdrawPatientFund() {
+            ghost_flushPatientFundOk += 1;
+        } catch {}
         _checkPatientFundMonotonic();
     }
 
@@ -83,6 +95,7 @@ contract TreasuryFuzzHandler {
         token.approve(address(treasury), amount);
         vm.prank(depositor);
         treasury.depositRebate(amount, "foundry-fuzz");
+        ghost_depositOk += 1;
         _checkPatientFundMonotonic();
     }
 
@@ -112,6 +125,7 @@ contract TreasuryFuzzHandler {
         try treasury.proposeRoot(root, amtA + amtB) {
             vm.prank(rootConfirmer);
             treasury.confirmRoot(epoch);
+            ghost_publishRootOk += 1;
             epochLeafAmountA[epoch] = amtA;
             epochLeafAmountB[epoch] = amtB;
             epochSiblingForA[epoch] = lB;
@@ -128,7 +142,9 @@ contract TreasuryFuzzHandler {
         bytes32[] memory proof = new bytes32[](1);
         proof[0] = epochSiblingForA[epoch];
         vm.prank(pharmacyA);
-        try treasury.claim(amt, amt, proof) {} catch {}
+        try treasury.claim(amt, amt, proof) {
+            ghost_claimAOk += 1;
+        } catch {}
         _checkPatientFundMonotonic();
     }
 
@@ -144,6 +160,7 @@ contract TreasuryFuzzHandler {
             PBMRebateTreasury.DisputeResolution res = PBMRebateTreasury.DisputeResolution(resolutionSeed % 3);
             vm.prank(council);
             treasury.resolveClaim(epoch, pharmacyB, res, keccak256("resolve-b"));
+            ghost_flagAndResolveBOk += 1;
         } catch {}
         _checkPatientFundMonotonic();
     }
@@ -153,17 +170,24 @@ contract TreasuryFuzzHandler {
         if (treasury.epochMerkleRoot(epoch) == bytes32(0)) return;
 
         vm.warp(block.timestamp + 31 days);
+        bool meetsMinimumVolume = treasury.epochVolume() >= treasury.minimumEpochVolume();
         vm.prank(council);
-        if (treasury.epochVolume() >= treasury.minimumEpochVolume()) {
-            try treasury.finalizeEpoch() {} catch {}
+        if (meetsMinimumVolume) {
+            try treasury.finalizeEpoch() {
+                ghost_finalizeEpochOk += 1;
+            } catch {}
         } else {
-            try treasury.finalizeStaleEpochForRecall() {} catch {}
+            try treasury.finalizeStaleEpochForRecall() {
+                ghost_finalizeEpochOk += 1;
+            } catch {}
         }
 
         if (treasury.currentEpoch() > epoch && treasury.epochEscrow(epoch) > 0) {
             vm.warp(block.timestamp + 31 days);
             vm.prank(council);
-            try treasury.recallUnclaimed(epoch) {} catch {}
+            try treasury.recallUnclaimed(epoch) {
+                ghost_recallUnclaimedOk += 1;
+            } catch {}
         }
         _checkPatientFundMonotonic();
     }
@@ -185,6 +209,7 @@ contract TreasuryFuzzHandler {
         timelock.schedule(address(treasury), 0, data, bytes32(0), salt, 1);
         vm.warp(block.timestamp + 2);
         timelock.execute(address(treasury), 0, data, bytes32(0), salt);
+        ghost_ratchetHardCapOk += 1;
         _checkPatientFundMonotonic();
     }
 }
@@ -324,5 +349,53 @@ contract TreasurySolvencyInvariant {
         require(dailyCap <= hardCap, "Daily cap exceeds hard cap");
         require(hardCap <= INITIAL_HARD_CAP, "Hard cap increased past deployment ceiling");
         require(!handler.patientFundMonotonicBroken(), "Patient fund balance decreased");
+    }
+
+    function invariant_ghostAccountingCorrespondence() public view {
+        require(treasury.rebateDepositCount() == handler.ghost_depositOk(), "Deposit count != ghost_depositOk");
+        require(treasury.currentEpoch() == handler.ghost_finalizeEpochOk(), "Epoch != ghost_finalizeEpochOk");
+        require(
+            (treasury.hardAbsoluteVolumeCap() < INITIAL_HARD_CAP) == (handler.ghost_ratchetHardCapOk() > 0),
+            "Hard-cap ratchet state != ghost_ratchetHardCapOk"
+        );
+    }
+
+    function testFuzz_ghostCounterPathCoverage(
+        uint64 rawA,
+        uint64 rawB,
+        uint8 resSeed,
+        uint64 capSeed
+    ) public {
+        // Epoch 1: deposit -> publish 2-leaf root -> claim A -> flush patient share -> flag & resolve B -> finalize
+        handler.actDeposit(uint96(2_000 ether));
+        handler.actPublishTwoLeafRoot(rawA, rawB);
+        handler.actClaimA();
+        handler.actFlushPatientFund();
+        handler.actFlagAndResolveB(resSeed);
+        handler.actFinalizeAndRecall();
+
+        // Epoch 2: leave unclaimed escrow so recallUnclaimed deterministically executes
+        handler.actDeposit(uint96(2_000 ether));
+        handler.actPublishTwoLeafRoot(rawA, rawB);
+        handler.actFinalizeAndRecall();
+
+        // Timelock downward hard-cap ratchet
+        handler.actRatchetHardCapDown(capSeed);
+
+        require(handler.ghost_depositOk() == 2, "deposit ghost not exercised");
+        require(handler.ghost_publishRootOk() == 2, "publishRoot ghost not exercised");
+        require(handler.ghost_claimAOk() == 1, "claimA ghost not exercised");
+        require(handler.ghost_flushPatientFundOk() == 1, "flushPatientFund ghost not exercised");
+        require(handler.ghost_flagAndResolveBOk() == 1, "flagAndResolveB ghost not exercised");
+        require(handler.ghost_finalizeEpochOk() == 2, "finalizeEpoch ghost not exercised");
+        require(handler.ghost_recallUnclaimedOk() >= 1, "recallUnclaimed ghost not exercised");
+        require(handler.ghost_ratchetHardCapOk() == 1, "ratchetHardCapOk ghost not exercised");
+
+        invariant_solvencyCheckZeroDelta();
+        invariant_bucketConservation();
+        invariant_totalEscrowMatchesSum();
+        invariant_totalFlaggedNormalMatchesSum();
+        invariant_capHierarchyAndPatientFundSink();
+        invariant_ghostAccountingCorrespondence();
     }
 }

@@ -13,7 +13,10 @@ remappings = [
   "@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/"
 ]
 
-[invariant]
+[fuzz]
 runs = 64
-depth = 32
+
+[invariant]
+runs = 256
+depth = 48
 fail_on_revert = false

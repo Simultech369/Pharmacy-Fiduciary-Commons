@@ -130,8 +130,19 @@ def main():
         extracted.append((name, hex_path, byte_len))
 
     if args.verify_extraction_only:
+        size_rows = [
+            "### EIP-170 Runtime Bytecode Size Check",
+            "",
+            "| Contract | Runtime Bytes | EIP-170 Limit | Remaining Headroom |",
+            "| :--- | ---: | ---: | ---: |",
+        ]
         for name, _, byte_len in extracted:
             print(f"[OK] {name}: {byte_len} bytes runtime bytecode (<= 24,576 EIP-170 limit)")
+            size_rows.append(f"| `{name}` | {byte_len} B | 24,576 B | {24576 - byte_len} B |")
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary:
+            with open(step_summary, "a", encoding="utf-8") as sf:
+                sf.write("\n".join(size_rows) + "\n\n")
         return
 
     blocking = []
