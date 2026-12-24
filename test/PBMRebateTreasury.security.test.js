@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 
 describe("PBMRebateTreasury security baseline", function () {
   const toWei = (value) => ethers.parseEther(value);
@@ -98,7 +99,7 @@ describe("PBMRebateTreasury security baseline", function () {
     const reentrantToken = await ReentrantToken.deploy();
     await reentrantToken.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     const reentrantTreasury = await Treasury.deploy(
       await reentrantToken.getAddress(),
       patientFund.address,
@@ -166,7 +167,7 @@ describe("PBMRebateTreasury security baseline", function () {
     );
     await timelock.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await token.getAddress(),
       patientFund.address,
@@ -184,7 +185,7 @@ describe("PBMRebateTreasury security baseline", function () {
   });
 
   it("rejects constructor setup when guardian equals council", async function () {
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     await expectRevert(
       Treasury.deploy(
         await token.getAddress(),
@@ -202,7 +203,7 @@ describe("PBMRebateTreasury security baseline", function () {
   });
 
   it("rejects constructor setup when root confirmer equals council", async function () {
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     await expectRevert(
       Treasury.deploy(
         await token.getAddress(),
@@ -220,7 +221,7 @@ describe("PBMRebateTreasury security baseline", function () {
   });
 
   it("rejects constructor setup when root confirmer equals guardian", async function () {
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     await expectRevert(
       Treasury.deploy(
         await token.getAddress(),
@@ -238,7 +239,7 @@ describe("PBMRebateTreasury security baseline", function () {
   });
 
   it("rejects a minimum epoch volume above the initial daily cap", async function () {
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     await expectRevert(
       Treasury.deploy(
         await token.getAddress(),
@@ -261,7 +262,7 @@ describe("PBMRebateTreasury security baseline", function () {
     const usdc = await MockUSDC.deploy("Mock USDC", "mUSDC", 6);
     await usdc.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     const usdcTreasury = await Treasury.deploy(
       await usdc.getAddress(),
       patientFund.address,

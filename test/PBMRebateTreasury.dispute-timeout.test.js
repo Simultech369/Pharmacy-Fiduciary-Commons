@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 
 describe("PBMRebateTreasury dispute timeout retraction", function () {
   const toWei = (value) => ethers.parseEther(value);
@@ -115,7 +116,7 @@ describe("PBMRebateTreasury dispute timeout retraction", function () {
     );
     await timelock.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await token.getAddress(),
       patientFund.address,

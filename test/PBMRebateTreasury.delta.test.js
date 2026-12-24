@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 
 describe("PBMRebateTreasury delta checks", function () {
   const toWei = (value) => ethers.parseEther(value);
@@ -42,7 +43,7 @@ describe("PBMRebateTreasury delta checks", function () {
     feeToken = await MockFeeOnTransfer.deploy();
     await feeToken.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await feeToken.getAddress(),
       council.address,           // patientFund

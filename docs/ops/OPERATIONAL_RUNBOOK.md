@@ -221,7 +221,7 @@ constructor(
 )
 ```
 
-Required environment variables: `TOKEN`, `PATIENT_FUND` (`immutable` after deploy), `ENVIRONMENTAL_FUND`, `INITIAL_DAILY_CAP`, `MINIMUM_EPOCH_VOLUME`, `COUNCIL`, `ROOT_CONFIRMER`, `GUARDIAN`, and `TIMELOCK_ADMIN` (never defaults silently to council). Optional timelock variables: `TIMELOCK_MIN_DELAY_SECONDS`, `TIMELOCK_PROPOSERS`, `TIMELOCK_EXECUTORS`, `ALLOW_OPEN_TIMELOCK_EXECUTOR=true`, and `RENOUNCE_TIMELOCK_ADMIN=true`.
+Required environment variables: `TOKEN`, `PATIENT_FUND` (`immutable` after deploy), `ENVIRONMENTAL_FUND`, `INITIAL_DAILY_CAP`, `MINIMUM_EPOCH_VOLUME`, `COUNCIL`, `ROOT_CONFIRMER`, `GUARDIAN`, and `TIMELOCK_ADMIN` (never defaults silently to council). Optional timelock variables: `TIMELOCK_MIN_DELAY_SECONDS`, `TIMELOCK_PROPOSERS`, `TIMELOCK_EXECUTORS`, `ALLOW_OPEN_TIMELOCK_EXECUTOR=true`, and `RENOUNCE_TIMELOCK_ADMIN=true`. `scripts/deploy-timelock-and-treasury.js` automatically deploys and immutably links `TreasuryDisputeLib` alongside constructor-bound `TreasuryVerifier` (pass `DISPUTE_LIB_ADDRESS` and `VERIFIER_ADDRESS` when running `scripts/verify-contracts.js`).
 
 ### Accidental ERC-20 & Forced-ETH Recovery
 - **Payout token**: Cannot be swept under any role.

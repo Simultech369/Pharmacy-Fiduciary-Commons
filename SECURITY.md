@@ -101,7 +101,7 @@ Treasury and patient-fund inbound token pulls (`_pullExactTokens` and `_pullExac
 ## Compiler & Dependency Pinning Rationale
 
 - **`@openzeppelin/contracts` pinned to exact `4.9.6`**: Exact-pinned (no caret) to the final audited OpenZeppelin v4 LTS release. Migrating to OpenZeppelin v5 would alter custom-error selectors, `AccessControl` storage/override patterns, and `Pausable`/`ReentrancyGuard` import paths without changing domain guarantees (`LRN-014`).
-- **Solidity `0.8.20` with `evmVersion: "paris"` and `viaIR: true` (`runs: 1`)**: Pinned to `0.8.20` targeting `paris` to avoid `PUSH0` opcode incompatibilities on L2/EVM environments that lag Shanghai, while `viaIR: true` eliminates stack-depth bottlenecks in multi-bucket dispute settlement and keeps `PBMRebateTreasury` within the 24,576-byte EIP-170 runtime limit.
+- **Solidity `0.8.20` with `evmVersion: "paris"` and `viaIR: true` (`runs: 50`)**: Pinned to `0.8.20` targeting `paris` to avoid `PUSH0` opcode incompatibilities on L2/EVM environments that lag Shanghai, while `viaIR: true` and the deploy-time linked `TreasuryDisputeLib` keep `PBMRebateTreasury` well inside the 24,576-byte EIP-170 runtime limit (`21,095 B`, `3,481 B` headroom) with `optimizer.runs = 50` across Hardhat and Foundry.
 
 ## Stale Distribution Recovery
 

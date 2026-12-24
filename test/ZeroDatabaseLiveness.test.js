@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const path = require("node:path");
@@ -91,7 +92,7 @@ describe("Zero-Database Resilience & Offline Continuity Liveness Test Suite", fu
     const initialDailyCap = toWei("10000");
     const minimumEpochVolume = toWei("100");
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await token.getAddress(),
       patientFund.address,

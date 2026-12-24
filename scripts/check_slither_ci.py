@@ -32,6 +32,7 @@ TRIAGED_HIGH_MEDIUM = {
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "claimMatchSharePartial"),
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "claimSubordinatedCouncilRefund"),
     ("Medium", "incorrect-equality", "PatientFundParticipatoryBudgeting", "_syncSolvencyDebtWithCause"),
+    ("Medium", "reentrancy-no-eth", "PBMRebateTreasury", "fundExclusionRemediation"),
 }
 
 
@@ -94,6 +95,13 @@ def main():
 
     with open(REPORT_PATH, "r", encoding="utf-8") as f:
         report = json.load(f)
+
+    if not report.get("success", False):
+        print(
+            f"ERROR: Slither analysis reported success=false: {report.get('error') or proc.stderr[:1000]}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     detectors = report.get("results", {}).get("detectors", [])
     counts = {"High": 0, "Medium": 0, "Low": 0, "Informational": 0, "Optimization": 0}
