@@ -63,6 +63,7 @@ jobs:
           npm run demo:local
           node scripts/check-readiness.js --env local
           npm run check:deployment-template
+          npm run check:frontend
 
       - name: Upload Slither JSON report
         if: always()
