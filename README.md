@@ -214,7 +214,7 @@ This is prototype infrastructure for transparent rebate pass-through. It is not 
 1. Voluntary depositor (PBM, plan sponsor, pass-through administrator, or manufacturer) calls `depositRebate()`.
 2. The council Safe calls `proposeRoot()` for the current epoch.
 3. A separately configured root-confirmer Safe calls `confirmRoot()`.
-4. Pharmacies claim with Merkle proofs through `claim()` (or contest via `flagClaim()` / `flagExclusion()`).
+4. Pharmacies claim with Merkle proofs through `claim()` (or contest via `flagClaim()` / `flagExclusion()` — see [ALLOCATION_AND_CONTEST_PIPELINE.md](docs/ops/ALLOCATION_AND_CONTEST_PIPELINE.md)).
 5. Council calls `finalizeEpoch()` to close the epoch.
 6. After the 30-day `RECALL_DELAY`, unclaimed funds can be recalled exclusively to the `immutable` `patientFund`.
 
@@ -313,12 +313,14 @@ Before any non-local deployment: complete an independent security audit, configu
 | Database/API/RLS surface | Prototype gate present; rerun local checks before relying on any deployment or public-hosting claim |
 | Rate limiting, caching, scaling, observability | Design gate only; not implemented yet |
 | ADA/WCAG production audit | Pending |
-| Trust assumptions & threat model | See `docs/design/TRUST_ASSUMPTIONS.md` and `docs/design/VOLUNTARY_DEPOSIT_AND_OMISSION_THREAT_MODEL.md` |
-| Production readiness checklist | See `docs/ops/PRODUCTION_READINESS_CHECKLIST.md` |
-| Mechanism coverage | See `docs/ops/MECHANISM_COVERAGE.md` |
-| Security reporting | See `SECURITY.md` |
-| Open product decisions | See `docs/ops/OPEN_DESIGN_DECISIONS.md` |
-| Implemented design decisions | See `docs/ops/DESIGN_DECISIONS.md` |
+| Trust assumptions & threat model | See [TRUST_ASSUMPTIONS.md](docs/design/TRUST_ASSUMPTIONS.md) and [VOLUNTARY_DEPOSIT_AND_OMISSION_THREAT_MODEL.md](docs/design/VOLUNTARY_DEPOSIT_AND_OMISSION_THREAT_MODEL.md) |
+| Allocation, contest & L1 escape runbooks | See [ALLOCATION_AND_CONTEST_PIPELINE.md](docs/ops/ALLOCATION_AND_CONTEST_PIPELINE.md), [OPERATIONAL_RUNBOOK.md](docs/ops/OPERATIONAL_RUNBOOK.md), and [OP_MAINNET_L1_ESCAPE_HATCH.md](docs/ops/OP_MAINNET_L1_ESCAPE_HATCH.md) |
+| Static analysis triage & PB solvency worksheet | See [SCANNER_TRIAGE.md](docs/ops/SCANNER_TRIAGE.md) and [SOLVENCY_OWNER_DECISION_WORKSHEET.md](docs/ops/SOLVENCY_OWNER_DECISION_WORKSHEET.md) |
+| Production readiness checklist | See [PRODUCTION_READINESS_CHECKLIST.md](docs/ops/PRODUCTION_READINESS_CHECKLIST.md) |
+| Mechanism coverage | See [MECHANISM_COVERAGE.md](docs/ops/MECHANISM_COVERAGE.md) |
+| Security reporting | See [SECURITY.md](SECURITY.md) |
+| Open product decisions | See [OPEN_DESIGN_DECISIONS.md](docs/ops/OPEN_DESIGN_DECISIONS.md) |
+| Implemented design decisions | See [DESIGN_DECISIONS.md](docs/ops/DESIGN_DECISIONS.md) |
 
 ---
 
