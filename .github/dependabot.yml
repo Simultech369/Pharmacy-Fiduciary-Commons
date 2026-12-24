@@ -9,6 +9,12 @@ updates:
     ignore:
       - dependency-name: "hardhat"
         versions: [">= 3.0.0"]
+      - dependency-name: "@nomicfoundation/hardhat-verify"
+        versions: [">= 3.0.0"]
+      - dependency-name: "@nomicfoundation/hardhat-ethers"
+        versions: [">= 4.0.0"]
+      - dependency-name: "@openzeppelin/contracts"
+        versions: [">= 5.0.0"]
 
   - package-ecosystem: github-actions
     directory: /

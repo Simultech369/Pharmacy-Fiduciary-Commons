@@ -116,7 +116,7 @@ contract PatientFundFuzzHandler {
         _recordRoundDeficitMonotonic(pb.currentRound());
     }
 
-    function actTopUpSolvency(uint96 rawAmount) external {
+    function actTopUpSolvency(uint96 rawAmount, bool fundSubordinated) external {
         uint256 amount = (uint256(rawAmount) % 10_000 ether) + 1 ether;
         if (token.balanceOf(council) < amount) return;
 
@@ -124,7 +124,7 @@ contract PatientFundFuzzHandler {
         vm.prank(council);
         token.approve(address(pb), amount);
         vm.prank(council);
-        try pb.topUpSolvency(amount, roundId) {
+        try pb.topUpSolvency(amount, roundId, fundSubordinated) {
             ghost_topUpSolvencyOk += 1;
             _recordRoundDeficitMonotonic(roundId);
         } catch {}
@@ -345,7 +345,7 @@ contract PatientFundInvariants {
         handler.actClaimOrReclaim(0, 0, false, true);
 
         while (pb.currentSolvencyShortfall() > 0) {
-            handler.actTopUpSolvency(type(uint96).max);
+            handler.actTopUpSolvency(type(uint96).max, false);
         }
 
         handler.actStartRound(rawExtra);
@@ -364,13 +364,13 @@ contract PatientFundInvariants {
         handler.actSimulateUnderfundedDepletion(type(uint64).max);
         handler.actFinalizeRound();
         while (pb.currentSolvencyShortfall() > 0) {
-            handler.actTopUpSolvency(type(uint96).max);
+            handler.actTopUpSolvency(type(uint96).max, false);
         }
-        handler.actTopUpSolvency(type(uint96).max);
-        if (pb.claimableSubordinatedRefund() > 0) {
-            handler.actClaimSubordinatedCouncilRefund();
-            require(handler.ghost_claimSubordinatedOk() > 0, "Subordinated refund claim did not succeed");
-        }
+        require(pb.claimableSubordinatedRefund() == 0, "Patient-bound topUp leaked into subordinated refund");
+        handler.actTopUpSolvency(type(uint96).max, true);
+        require(pb.claimableSubordinatedRefund() > 0, "Opt-in topUp did not unlock subordinated refund");
+        handler.actClaimSubordinatedCouncilRefund();
+        require(handler.ghost_claimSubordinatedOk() >= 1, "Subordinated refund claim did not succeed");
 
         require(handler.ghost_startRoundOk() >= 3, "startRound ghost not exercised");
         require(handler.ghost_castVoteOk() >= 3, "castVote ghost not exercised");
