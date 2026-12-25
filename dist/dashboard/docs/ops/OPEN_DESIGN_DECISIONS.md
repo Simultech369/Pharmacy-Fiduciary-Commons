@@ -4,11 +4,11 @@ These choices are intentionally unresolved at this checkpoint. The repository re
 
 ## Dismissed Disputes And Claim Rights
 
-Current behavior: flagging either dispute path sets `hasClaimed`; dismissal reverses applicable amount accounting but does not automatically restore ordinary claim rights.
+Current behavior (`D-05` Prototype v1): flagging either dispute path sets `hasClaimed` and `disputeUsedInEpoch[epoch][pharmacy]` (capping each address at 1 dispute per epoch unless retracted after the 30-day `DISPUTE_TIMEOUT`). For proof-backed normal disputes, `COUNCIL_ROLE` can explicitly distinguish final rejection (`DisputeResolution.DISMISS`) from good-faith claim restoration (`DisputeResolution.DISMISS_RESTORE_CLAIM`, restoring `hasClaimed = false` without permitting re-flagging in the same epoch). Exclusion disputes also support configurable anti-spam bonds or zero-bond trusted-issuer credentials (`configureAntiSpam`, `flagExclusionWithCredential`).
 
-Decision still needed: distinguish final rejection from dismissal that restores claim eligibility. A single automatic reset is not adopted because it could let a rejected proof-backed claim bypass the dispute outcome.
+Decision still needed: community ratification of bond thresholds, trusted-issuer governance, and appeal UX around `DISMISS` vs. `DISMISS_RESTORE_CLAIM`.
 
-Required evidence: explicit resolution reasons, sanction interaction, UI warnings, and tests proving that unpaid legitimate claimants can recover without enabling double payment or review bypass. The volume cap-reservation / anti-griefing tradeoff is now covered by security tests (`PBMRebateTreasury.security.test.js`).
+Required evidence: explicit resolution reasons, sanction interaction, UI warnings, and regression tests (`PBMRebateTreasury.security.test.js`, `Ring1AndAntiSpam.test.js`, and Foundry stateful invariants).
 
 ## Credential Privacy Identifier
 
@@ -38,15 +38,15 @@ Remaining evidence: expected frequency of legitimate unrooted deposits, particip
 
 ## Exclusion Cap Ratchets
 
-Current behavior: root-exclusion disputes are checked against current daily and hard caps at flag time and again at resolution time. If governance reduces a cap after a dispute is flagged and approved, the older approved payout remains pending until the current caps allow it or council dismisses it.
+Current behavior (`D-06` Prototype v1 — open for community research `DEC-003`): root-exclusion disputes are checked against active daily and hard caps at flag and resolution time. Under `DisputeResolution.RELEASE_PARTIAL` (and `claimWithAuthorization(..., allowPartial = true)` for root claims), verified payouts settle immediately up to remaining cap/reserve room and carry the remainder forward to subsequent epochs via `claimCarried(recipient, isExclusion)` (with a 180-day `recallStaleCarryForward` safety valve for stale root carry). Full-amount `RELEASE_TO_PHARMACY` still requires full cap/reserve room.
 
-Decision still needed: decide whether remediation should be governed by current safety caps, historical caps from flag time, or a separate remediation-specific cap. Current behavior favors live blast-radius control but can strand older exclusion remediation after an emergency cap reduction.
+Decision still needed: confirm whether Prototype v1 carry-forward parameters (180-day stale carry delay, per-epoch cap sharing between fresh claims and carried remainders) match community pharmacy co-op expectations prior to Ring-1 audit freeze.
 
-Required evidence: operator playbooks for cap reductions, participant notice before dismissing stranded remediation, and dashboard/readiness warnings that approved exclusion claims can remain unpaid while current caps are lower than the approved amount.
+Required evidence: operator playbooks for cap reductions (`docs/ops/OPERATIONAL_RUNBOOK.md` §10), participant notice before recalling stale carry, and portability export reconciliation for partial/carried settlements.
 
 ## Hosted Provider, Auth, And Form Intake Boundaries
 
-Current behavior: the repository is local/testnet oriented and does not yet include a production database, hosted auth provider, public intake forms, or server API for user records. Deployment scripts consume environment variables, and `scripts/check-readiness.js` fails when a project-root `.env` file exists.
+Current behavior: this public repository is local/testnet oriented and holds `server/` and `supabase/` frozen per `LRN-016` while decoupled backend prototyping lives in private `PBMRebateTreasuryBackend`. No production database, hosted auth provider, or public intake API is deployed. Deployment scripts consume environment variables, and `scripts/check-readiness.js` fails when a project-root `.env` file exists.
 
 Decision still needed: choose whether production public surfaces use Cloudflare, Supabase, Firebase, Clerk, a Bolin/IODR-style identity provider, a self-hosted stack, or a narrower static-dashboard-only approach. No provider should be treated as safe by brand alone; the decision must specify who can read logs, secrets, metadata, hosted submissions, identity events, and support/admin records.
 

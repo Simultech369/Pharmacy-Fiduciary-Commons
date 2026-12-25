@@ -1319,6 +1319,7 @@
   }
   .voter-reg-action-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
   }
@@ -1332,7 +1333,7 @@
   .input-signature-json {
     font-size: 0.85rem;
     padding: 0.4rem 0.8rem;
-    width: 260px;
+    width: min(100%, 260px);
     display: none;
   }
   .btn-voter-register {
@@ -1982,5 +1983,57 @@
 
   .action-pulse-committed {
     animation: action-confirm-pulse 0.25s cubic-bezier(0.16, 1, 0.3, 1) 1;
+  }
+
+  /* P3.20 Tabular numeric alignment & P3.7 network alert */
+  .num-col {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-num,
+  .gap-value,
+  .matching-val,
+  .eco-num,
+  .rollover-countdown,
+  #actual-token-balance,
+  #required-accounting-balance,
+  #recycled-matching-pool-display,
+  #unclaimed-shares-display {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .network-warning-banner {
+    margin: 0 0 1rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: var(--border-radius-card);
+    border: 1px solid var(--accent-red);
+    background: rgba(160, 58, 58, 0.08);
+    color: var(--accent-red-text);
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .header-controls-group,
+  .rollover-box {
+    flex-wrap: wrap;
+  }
+
+  @media (max-width: 640px) {
+    .header-container {
+      flex-direction: column;
+      gap: 0.75rem;
+      text-align: center;
+    }
+    .header-controls-group {
+      justify-content: center;
+    }
+  }
+}
+
+@layer overrides {
+  #btn-connect.btn-connect-connected {
+    background: var(--accent-green) !important;
+    color: #FFFFFF !important;
   }
 }

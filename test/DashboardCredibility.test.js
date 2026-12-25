@@ -68,4 +68,21 @@ describe("Dashboard credibility guardrails", function () {
     expect(web3Integration).to.include("navigator.onLine");
     expect(web3Integration).not.to.match(/\b(?:alert|confirm)\s*\(/);
   });
+
+  it("enforces strict CSP (no inline handlers), valid PB_ABI event decoding, tabular numerics, and safe UI preference persistence", function () {
+    const css = fs.readFileSync(path.join(__dirname, "..", "dashboard", "design-system.css"), "utf8");
+    expect(dashboard).not.to.match(/\son[a-z]+\s*=/i);
+    expect(dashboard).to.include('id="network-warning-banner"');
+    expect(dashboard).to.include('class="font-weight-600 num-col"');
+    expect(dashboard).to.include("totalWeight > 0 ? weights[idx] / totalWeight : 0");
+    expect(dashboard).to.include("ALLOWED_PBM_KEYS");
+
+    expect(css).to.include("font-variant-numeric: tabular-nums");
+    expect(css).to.include(".btn-connect-connected");
+
+    expect(web3Integration).to.include("event VoterRegistered(uint256 indexed roundId, address indexed voter, bool status)");
+    expect(web3Integration).to.include("bool isZKMode");
+    expect(web3Integration).not.to.include('getElementById("mock-badge")');
+    expect(web3Integration).to.include('getElementById("provenance-badge")');
+  });
 });

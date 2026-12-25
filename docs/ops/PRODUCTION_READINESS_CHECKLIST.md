@@ -132,7 +132,7 @@ Status: needs definition before public launch.
 - [x] Implement fail-before-write deployment policy preflights, rejecting open executors on non-local networks and enforcing role/time constraints before any deployment transactions.
 - [ ] Confirm deployed contract addresses and chain IDs are environment-specific.
 - [ ] Confirm cap and minimum-epoch values use the selected payout token's base units and decimals.
-- [ ] Document release and rollback steps.
+- [x] Document release and rollback steps (bad Merkle root, bad deploy, and post-pause containment documented in `docs/ops/OPERATIONAL_RUNBOOK.md` §10; live OP Sepolia rehearsal remains open).
 - [x] Add example static-hosting security headers and cache policy in `deployment/hosting.headers.example.json`.
 
 Acceptance test:
@@ -231,7 +231,7 @@ Acceptance test:
 
 Status: scanner triage present; refresh required before public deployment claims.
 
-- [x] Preserve local scanner artifacts and dispositions in `SCANNER_TRIAGE.md`.
+- [x] Preserve local scanner artifacts and dispositions in `docs/ops/SCANNER_TRIAGE.md`.
 - [x] Cross-check Slither, Aderyn, and targeted Mythril findings against live contract paths before making code changes.
 - [x] Add adversarial callback and forced-ETH regression coverage for accepted residual scanner findings where practical.
 - [ ] Rerun Slither, Aderyn, targeted Mythril, and GitHub-hosted SolidityScan from the exact release commit.
@@ -240,7 +240,7 @@ Status: scanner triage present; refresh required before public deployment claims
 
 Acceptance test:
 
-- [ ] Release scanner artifacts are dated, commit-pinned, and linked from `SCANNER_TRIAGE.md`.
+- [ ] Release scanner artifacts are dated, commit-pinned, and linked from `docs/ops/SCANNER_TRIAGE.md`.
 - [ ] Any accepted residual finding has an exploitability rationale and, where practical, a regression test.
 
 ## Current Repo-Specific Next Fixes

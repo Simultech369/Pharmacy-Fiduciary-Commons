@@ -20,7 +20,7 @@ Coverage levels:
 |-------|------------------|----------|-----------------|
 | Rebate deposits are recorded on-chain | Contract-enforced | `contracts/PBMRebateTreasury.sol` stores `rebateDeposits` and exposes deposit getters | Add deployment-specific indexing/export docs |
 | Pharmacy payouts use Merkle proofs | Contract-enforced + script-supported | `claim`, `flagClaim`, `tools/merkle/allocations.js`, and `scripts/verify-export.js` | Add chain/RPC event reconciliation for exported claims |
-| Patient fund receives a configured share of gross claims, default 10% | Contract-enforced | `PBMRebateTreasury.claim` routes `patientClaimBP` within the 5%-30% range | Add dashboard visibility for patient-fund inflows and rate changes |
+| Patient fund receives a configured share of gross claims, default 10% | Contract-enforced + pull-isolated (`D-02`) | `PBMRebateTreasury` accrues `patientClaimBP` (5%-30%) into internal `accruedPatientFund` so external issuer freezes cannot block pharmacy claims; anyone flushes via `withdrawPatientFund()` | Add dashboard visibility for patient-fund inflows and rate changes |
 | Unclaimed epoch funds can be recalled to patient fund | Contract-enforced | `recallUnclaimed` | Add release/demo scenario showing recall lifecycle |
 | Patient-fund tokens routed directly to participatory budgeting become matching liquidity | Contract-enforced + tested | `PatientFundParticipatoryBudgeting.startRound`, `ExternalPatientFundsApplied`, and PB Sink Model tests | Deployment must choose and document whether `patientFund` is a Safe/intermediate treasury or the budgeting contract itself |
 | Daily/hard volume caps reduce treasury blast radius | Contract-enforced | `dailyVolumeCap`, `hardAbsoluteVolumeCap`, `reduceHardCap`, `updateDailyCap` | Add operator-facing simulator before root confirmation |
@@ -42,7 +42,7 @@ Coverage levels:
 | Root publication has durable proposal and approval trust roots | Contract-enforced + tested | `COUNCIL_ROLE` proposes; `ROOT_CONFIRMER_ROLE` confirms; mutual exclusion is enforced during role grants; confirmer rotation is timelocked | Rehearse Safe and timelock rotation before deployment |
 | Council controls operational governance | Contract-enforced | `COUNCIL_ROLE` gates recall, sanctions, unpause, and root proposals | Document real Safe setup before deployment |
 | Executor/timelock controls cap and reserve changes | Contract-enforced | `EXECUTOR_ROLE` gates cap and reserve functions | Add deploy verification checklist for executor address |
-| Guardian can pause but not unpause | Contract-enforced | guardian/council role split | Add emergency runbook |
+| Guardian can pause but not unpause | Contract-enforced + documented | guardian/council role split; pause and rollback containment in `docs/ops/OPERATIONAL_RUNBOOK.md` (§3, §10) | Rehearse L1 forced-inclusion pause on OP Sepolia (`OP_MAINNET_L1_ESCAPE_HATCH.md`) |
 | Dizzy is an arbitration/judgment layer | Docs-only | `GOVERNANCE.md` | Reframe as advisory unless evidence packet, versioned prompt, appeal path, and council ratification exist |
 | Relayer verifier enables voter self-registration | Contract-enforced with centralized trust root | `relayerVerifier`, `registerVoterWithSignature`; EOA and ERC-1271 verifier signatures accepted | Set public prototype verifier to a governed multisig or equivalent contract wallet, plus rotation/runbook and eligibility policy |
 | Trusted credential issuer signatures authorize voter self-registration | Contract-enforced + tested | `trustedCredentialIssuers`, `registerVoterWithCredential`, credential policy tests | Current issuer-signature path uses ECDSA recovery; do not claim ERC-1271 issuer support unless implemented and tested |
@@ -87,11 +87,11 @@ Coverage levels:
 
 | Claim | Current Coverage | Evidence | Gap / Next Step |
 |-------|------------------|----------|-----------------|
-| Tests run locally | Tested | `npm.cmd test` currently passes 280 tests | Keep CI green |
-| Tests run on GitHub | CI-configured | `.github/workflows/test.yml` | Confirm first workflow run after push |
+| Tests run locally | Tested | `npm.cmd test` executes the full Hardhat unit, formal Z3 bridge, fuzz, security, and dashboard suites (see live CI output for exact count) | Keep CI green |
+| Tests run on GitHub | CI-configured | `.github/workflows/test.yml` (3 jobs: Hardhat/Z3/Slither/Smoke, Foundry Stateful Invariants, Solidity Coverage) | Keep all 3 jobs green on `main` |
 | Dependencies are monitored | GitHub-configured | `.github/dependabot.yml` | Review Dependabot PRs before merging |
-| Production frontend build exists | Verified in working tree | `npm.cmd run build:dashboard` & `check:frontend` | 0 inline styles, bundled assets in dist/dashboard/ |
-| Database/RLS exists | Gate DB1 Verified | `test/server.test.js` (20/20 passing) | `server/createApp.js` EIP-191/712 security and multi-tenant RLS policy behavior are verified through a JS simulation harness; production schema-backed PostgREST RLS execution remains a separate deployment verification gate |
+| Production frontend build exists | Verified in CI | `npm.cmd run build:dashboard` & `npm.cmd run check:frontend` (0 inline styles, strict CSP check, Brand Gate B & StateM smell gate) | Re-verify on every dashboard PR |
+| Database/RLS prototype exists | Frozen in public repo (`LRN-016`) | `test/server.test.js` covers the JS simulation harness for `server/createApp.js` (`PBMRebateTreasuryBackend` holds active backend work) | Production schema-backed PostgREST RLS execution remains a separate deployment verification gate |
 | API rate limiting exists | Not implemented | checklist only | Add when backend/API endpoints exist |
 | Error tracking exists | Not implemented | checklist only | Add when hosted dashboard/API exists |
 
@@ -109,8 +109,8 @@ Coverage levels:
    - Fix: enforce neutral registry language in dashboard and docs.
 
 4. **Dashboard is visually real but still prototype infrastructure.**
-   - Resolved: Implemented chainId-based environment locks, local Ethers.js bundling, and WCAG accessibility pass.
-   - Next: Add production bundler/minifier build pipelines.
+   - Resolved: Implemented chainId-based environment locks, local Ethers.js bundling, strict-CSP static build pipeline (`npm run build:dashboard` + `check:frontend`), StateM action poses, and WCAG accessibility pass.
+   - Next: Live testnet RPC rehearsals and end-to-end portability partial-claim reconciliation.
 
 5. **Portability exports now verify local proof consistency, but not full chain event reconciliation yet.**
    - Fix: extend the verifier with chain ID, contract addresses, block range, and root event references.

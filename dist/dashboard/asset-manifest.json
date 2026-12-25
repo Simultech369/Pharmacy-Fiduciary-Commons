@@ -1,27 +1,27 @@
 {
-  "generatedAt": "2026-12-25T00:55:42.165Z",
+  "generatedAt": "2026-12-25T13:49:11.702Z",
   "source": "dashboard",
   "warning": "Static dashboard build only. Do not publish without running check:frontend.",
   "files": [
     {
       "path": "index.html",
-      "bytes": 39115,
-      "sha256": "ae73361f21f902a9cd9ae6671b3d232a482c69c0060f76620948fac21208b2d1"
+      "bytes": 39532,
+      "sha256": "cad57954dc3c24d8ecf1b93e930c7995a66d9080f5a5f97fc43c3f9a6bd9a46c"
     },
     {
       "path": "dashboard-inline.min.js",
-      "bytes": 13516,
-      "sha256": "daee8368ff1f26afa196fe89866c1eca5c802aafd222e0b9f182f099bce3a642"
+      "bytes": 15236,
+      "sha256": "e3899ff12e0efdb043c10c343c49dfd79bbe9ea6f9b4ff9d322ffcb695a2e017"
     },
     {
       "path": "design-system.css",
-      "bytes": 40377,
-      "sha256": "c1e75ed3dcf117c4970b7211ed9133f7af04042bb5eba78149e32ec4b77f2097"
+      "bytes": 41215,
+      "sha256": "b37bf255df9c5c05e6c65d4f7e7a27bb65677f973acd97fb98732ba8cfdd0d27"
     },
     {
       "path": "web3_integration.min.js",
-      "bytes": 41756,
-      "sha256": "5e99b692c10015389769828b6359ed30f59573f6b4f5e85ed4cb23a4eba1f128"
+      "bytes": 43673,
+      "sha256": "2169d399003f218bedf5082f9a4ca5d03519a37fe6f4d2ddf295ad7ead4b51b2"
     },
     {
       "path": "ethers.umd.min.js",
@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 26747,
-      "sha256": "91bd73ab1b457e2132ef90589223401245c9be4bde2ade4b81d412bb89d81ebc"
+      "bytes": 26773,
+      "sha256": "8c867ca69c202c9e1a1522f7b6d59ab7e1c52e36a7a9cbdc4f77882f3df6479e"
     },
     {
       "path": "PRIVACY.md",
@@ -65,23 +65,23 @@
     },
     {
       "path": "docs/ops/MECHANISM_COVERAGE.md",
-      "bytes": 13953,
-      "sha256": "0e2a8efcd56b69c6bafaad6e814adef819157ea0da735e969709adb1b07273bd"
+      "bytes": 14611,
+      "sha256": "7b0f4bb78d8e52731addc70eac828d0c635ab5d194bbfc62b09a9cfd224f675a"
     },
     {
       "path": "docs/ops/OPEN_DESIGN_DECISIONS.md",
-      "bytes": 5574,
-      "sha256": "cc8f053b05a66cbb9497741e229fae56d064f91ea82b974e559cb3921e335165"
+      "bytes": 6220,
+      "sha256": "3983312273aaafcb1fc752e0e775ee3ec71441977cc3b6b90c0e33b9f10e7cdc"
     },
     {
       "path": "docs/ops/PRODUCTION_READINESS_CHECKLIST.md",
-      "bytes": 15756,
-      "sha256": "338f12aea802280e204b328655b13b7ce7bf34f7a87d15f5927f957f79b319aa"
+      "bytes": 15925,
+      "sha256": "13806555097e5cb62c888d05b26e74f35e6eeaf46988bf28d1fd7651ede4396b"
     },
     {
       "path": "docs/ops/ALLOCATION_AND_CONTEST_PIPELINE.md",
-      "bytes": 5545,
-      "sha256": "412dcca5114bb4922ff4fc5d0b264247b375a171dbe0eb468700e22bf806a12c"
+      "bytes": 5783,
+      "sha256": "f57b977e8ac8d875f254f1b17d1b243a7926329248a90a18d268e7259e07d8f0"
     },
     {
       "path": "docs/design/CARE_CONTINUITY.md",
@@ -110,8 +110,8 @@
     },
     {
       "path": "docs/design/TRUST_ASSUMPTIONS.md",
-      "bytes": 7151,
-      "sha256": "f2cd09be8eec617b43f1ef7dca4e6cfdfc00da1b8cd3121e7c0044bbd1961ea9"
+      "bytes": 7382,
+      "sha256": "7582f2c5768857283dc7292ffa03161739da74bc1f47d53f2e31d5da162613e6"
     },
     {
       "path": "docs/design/AGENT_ROUTER_WORKER_WATCHDOG_CONTRACT.md",
