@@ -1060,6 +1060,53 @@ describe("PBMRebateTreasury security baseline", function () {
     expect(await reentrantToken.balanceOf(await reentrantTreasury.getAddress())).to.equal(amount);
   });
 
+  it("keeps exclusion dispute and bond accounting unpublished and solvency zero-delta during bond pull callbacks", async function () {
+    const { reentrantToken, reentrantTreasury } = await deployReentrantTreasury();
+    const depositAmount = toWei("1000");
+    const gross = toWei("100");
+    const bondAmount = toWei("10");
+    const exclusionAmount = toWei("50");
+
+    await reentrantToken.connect(depositor).approve(await reentrantTreasury.getAddress(), depositAmount);
+    await reentrantTreasury.connect(depositor).depositRebate(depositAmount, "bond callback seed");
+    const root = merkleLeaf(pharmacy.address, gross, gross);
+    await reentrantTreasury.connect(council).proposeRoot(root, gross);
+    await reentrantTreasury.connect(council2).confirmRoot(0);
+
+    await timelockExecute(
+      await reentrantTreasury.getAddress(),
+      reentrantTreasury.interface.encodeFunctionData("configureAntiSpam", [
+        0n,
+        bondAmount,
+        false,
+        ethers.ZeroAddress,
+        false,
+      ])
+    );
+
+    await reentrantToken.mint(attacker.address, bondAmount);
+    await reentrantToken.connect(attacker).approve(await reentrantTreasury.getAddress(), bondAmount);
+    await reentrantToken.configureAttack(4, attacker.address, true); // ExclusionBond
+
+    await reentrantTreasury.connect(attacker).flagExclusion(0, exclusionAmount, evidenceHash("bond-pull-callback"));
+
+    expect(await reentrantToken.callbackCount()).to.equal(1n);
+    expect(await reentrantToken.observedFlaggedAmount()).to.equal(0n);
+    expect(await reentrantToken.observedTotalFlaggedExclusion()).to.equal(0n);
+    expect(await reentrantToken.observedHasClaimed()).to.equal(false);
+    expect(await reentrantToken.observedIsSolvent()).to.equal(true);
+    expect(await reentrantToken.observedSolvencyDelta()).to.equal(0n);
+    expect(await reentrantToken.flagExclusionBlocked()).to.equal(true);
+    await expectGuardedReentrantAttemptsBlocked(reentrantToken);
+
+    expect(await reentrantTreasury.flaggedAmount(0, attacker.address)).to.equal(exclusionAmount);
+    expect(await reentrantTreasury.totalFlaggedExclusion()).to.equal(exclusionAmount);
+    expect((await reentrantTreasury.ring1State(attacker.address)).totalBonds).to.equal(bondAmount);
+    const [isSolvent, delta] = await reentrantTreasury.solvencyCheck();
+    expect(isSolvent).to.equal(true);
+    expect(delta).to.equal(0n);
+  });
+
   it("keeps approved exclusion payouts bound to current cap ratchets", async function () {
     await seedDeposit(toWei("1000"));
     const gross = toWei("100");

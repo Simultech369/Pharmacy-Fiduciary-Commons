@@ -16,9 +16,13 @@ interface ITreasuryReentryTarget {
     function epochRootClaimedTotal(uint256 epoch) external view returns (uint256);
     function hasClaimed(uint256 epoch, address pharmacy) external view returns (bool);
     function pharmacyClaimedThisEpoch(uint256 epoch, address pharmacy) external view returns (uint256);
+    function flaggedAmount(uint256 epoch, address pharmacy) external view returns (uint256);
+    function totalFlaggedExclusion() external view returns (uint256);
+    function solvencyCheck() external view returns (bool isSolvent, uint256 delta, uint256 expectedBalance, uint256 actualBalance);
 
     function depositRebate(uint256 amount, string calldata source) external;
     function fundExclusionRemediation(uint256 amount) external;
+    function flagExclusion(uint256 epoch, uint256 amount, bytes32 evidenceHash) external;
     function claim(uint256 amount, uint256 eligibleCap, bytes32[] calldata proof) external;
     function resolveClaim(uint256 epoch, address pharmacy, uint8 resolution, bytes32 evidenceHash) external;
     function recallUnclaimed(uint256 epoch) external;
@@ -35,7 +39,8 @@ contract TreasuryReentrantToken is ERC20 {
         None,
         Deposit,
         Remediation,
-        Claim
+        Claim,
+        ExclusionBond
     }
 
     ITreasuryReentryTarget public target;
@@ -59,9 +64,14 @@ contract TreasuryReentrantToken is ERC20 {
     uint256 public observedEpochRootClaimedTotal;
     uint256 public observedPharmacyClaimed;
     bool public observedHasClaimed;
+    uint256 public observedFlaggedAmount;
+    uint256 public observedTotalFlaggedExclusion;
+    bool public observedIsSolvent;
+    uint256 public observedSolvencyDelta;
 
     bool public depositRebateBlocked;
     bool public fundExclusionRemediationBlocked;
+    bool public flagExclusionBlocked;
     bool public claimBlocked;
     bool public resolveClaimBlocked;
     bool public recallUnclaimedBlocked;
@@ -100,7 +110,11 @@ contract TreasuryReentrantToken is ERC20 {
     }
 
     function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
-        if (_shouldAttack(AttackPhase.Deposit) || _shouldAttack(AttackPhase.Remediation)) {
+        if (
+            _shouldAttack(AttackPhase.Deposit) ||
+            _shouldAttack(AttackPhase.Remediation) ||
+            _shouldAttack(AttackPhase.ExclusionBond)
+        ) {
             _probeTreasuryCallback();
         }
         return super.transferFrom(from, to, amount);
@@ -130,10 +144,13 @@ contract TreasuryReentrantToken is ERC20 {
         observedTotalEscrowed = target.totalEscrowed();
         observedEpochClaimedTotal = target.epochClaimedTotal(observedCurrentEpoch);
         observedEpochRootClaimedTotal = target.epochRootClaimedTotal(observedCurrentEpoch);
+        observedTotalFlaggedExclusion = target.totalFlaggedExclusion();
+        (observedIsSolvent, observedSolvencyDelta, , ) = target.solvencyCheck();
 
         if (watchedPharmacy != address(0)) {
             observedHasClaimed = target.hasClaimed(observedCurrentEpoch, watchedPharmacy);
             observedPharmacyClaimed = target.pharmacyClaimedThisEpoch(observedCurrentEpoch, watchedPharmacy);
+            observedFlaggedAmount = target.flaggedAmount(observedCurrentEpoch, watchedPharmacy);
         }
 
         _attemptGuardedMutators();
@@ -154,6 +171,12 @@ contract TreasuryReentrantToken is ERC20 {
             unexpectedSuccessCount += 1;
         } catch {
             fundExclusionRemediationBlocked = true;
+        }
+
+        try target.flagExclusion(observedCurrentEpoch, 1, evidenceHash) {
+            unexpectedSuccessCount += 1;
+        } catch {
+            flagExclusionBlocked = true;
         }
 
         try target.claim(1, 1, proof) {
