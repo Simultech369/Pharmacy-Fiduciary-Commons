@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { main } = require("../scripts/export-portability");
 const { verifyPayload, verifyPayloadOnChain } = require("../scripts/verify-export");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 
 describe("Portability Export Tool", function () {
   const toWei = (value) => ethers.parseEther(value);
@@ -47,7 +48,7 @@ describe("Portability Export Tool", function () {
     await timelock.waitForDeployment();
 
     // Deploy Rebate Treasury
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await token.getAddress(),
       patientFund.address,

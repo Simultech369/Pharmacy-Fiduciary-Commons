@@ -105,7 +105,15 @@ async function main() {
     throw new Error("Timelock is not self-administered after deployment.");
   }
 
-  const Treasury = await hre.ethers.getContractFactory("PBMRebateTreasury");
+  const DisputeLib = await hre.ethers.getContractFactory("TreasuryDisputeLib");
+  const disputeLib = await DisputeLib.deploy();
+  await disputeLib.waitForDeployment();
+  const disputeLibAddress = await disputeLib.getAddress();
+  console.log("TreasuryDisputeLib deployed:", disputeLibAddress);
+
+  const Treasury = await hre.ethers.getContractFactory("PBMRebateTreasury", {
+    libraries: { TreasuryDisputeLib: disputeLibAddress },
+  });
   const treasury = await Treasury.deploy(
     token,
     patientFund,
@@ -118,7 +126,10 @@ async function main() {
     guardian
   );
   await treasury.waitForDeployment();
-  console.log("PBMRebateTreasury deployed:", await treasury.getAddress());
+  const treasuryAddress = await treasury.getAddress();
+  const verifierAddress = await treasury.verifier();
+  console.log("PBMRebateTreasury deployed:", treasuryAddress);
+  console.log("TreasuryVerifier deployed:", verifierAddress);
 
   if (renounceSetupAdmin) {
     if (timelockAdmin.toLowerCase() !== deployer.address.toLowerCase()) {
@@ -173,9 +184,14 @@ async function main() {
   }
 
   console.log("✅ All post-deployment sanity checks passed.");
+  return { timelockAddress, disputeLibAddress, treasuryAddress, verifierAddress };
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { main };

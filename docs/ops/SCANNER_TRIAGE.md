@@ -121,6 +121,11 @@ Production high/medium entries:
   - Rationale: `_pullExactTokens` and `_pullExactMatchingTokens` read token balance before `transferFrom` and compare it after `transferFrom` to reject fee-on-transfer, rebasing, or otherwise short-paid inbound transfers (`TokenTransferAmountMismatch`). All callers are `nonReentrant`, and transaction rollback reverts any effects on mismatch.
   - Regression: `test/PBMRebateTreasury.delta.test.js` proves treasury deposits and remediation funding reject short-paid fee-on-transfer tokens. `test/PatientFundParticipatoryBudgeting.test.js` proves matching-pool funding and `topUpSolvency` reject fee-on-transfer tokens.
 
+- `reentrancy-no-eth`: `PBMRebateTreasury.fundExclusionRemediation` (`_ds.exclusionRemediationReserve += amount` after `_pullExactTokens`).
+  - Disposition: mitigated and regression-tested struct-level aliasing artifact after `TreasuryDisputeLib` extraction.
+  - Rationale: Moving dispute/reserve accounting into `DisputeLedgerStore private _ds` causes Slither to alias `_ds.exclusionRemediationReserve` with other `_ds` struct fields read in role-gated functions. Incrementing `exclusionRemediationReserve` *after* `_pullExactTokens(msg.sender, amount)` is intentional so an adversarial ERC-20 `transferFrom` callback cannot observe unbacked reserve accounting before tokens arrive, and `fundExclusionRemediation` is `nonReentrant`.
+  - Regression: `test/PBMRebateTreasury.security.test.js` (`TreasuryReentrantToken`) proves `exclusionRemediationReserve` remains unchanged during callbacks and all guarded reentry attempts fail (`unexpectedSuccessCount == 0`); `test/PBMRebateTreasury.delta.test.js` proves short-paid fee-on-transfer pulls revert.
+
 Production low/informational entries:
 
 - `reentrancy-benign`: `PBMRebateTreasury.depositRebate` and `fundExclusionRemediation`.

@@ -15,6 +15,7 @@ Pass `--verify-extraction-only` to validate artifact extraction without running 
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ OUT_DIR = os.path.join(ROOT_DIR, "cache", "mythril")
 
 CORE_CONTRACTS = [
     ("PBMRebateTreasury", "artifacts/contracts/PBMRebateTreasury.sol/PBMRebateTreasury.json"),
+    ("TreasuryDisputeLib", "artifacts/contracts/libraries/TreasuryDisputeLib.sol/TreasuryDisputeLib.json"),
     ("TreasuryVerifier", "artifacts/contracts/libraries/TreasuryVerifier.sol/TreasuryVerifier.json"),
     (
         "PatientFundParticipatoryBudgeting",
@@ -31,6 +33,12 @@ CORE_CONTRACTS = [
     ),
     ("PharmacyMutualCredit", "artifacts/contracts/PharmacyMutualCredit.sol/PharmacyMutualCredit.json"),
 ]
+
+# Deterministic 20-byte placeholder address substituted for Solidity `__$<34-hex>$__`
+# external library link slots so runtime byte counts and `myth analyze --bin-runtime`
+# inspect valid linked hex.
+LINK_PLACEHOLDER_RE = re.compile(r"__\$[0-9a-fA-F]{34}\$__")
+DUMMY_LINK_ADDRESS_HEX = "100000000000000000000000000000000000d15b"
 
 
 def extract_runtime_hex(contract_name, rel_artifact_path):
@@ -44,7 +52,8 @@ def extract_runtime_hex(contract_name, rel_artifact_path):
     bytecode = (artifact.get("deployedBytecode") or "").strip()
     if bytecode.startswith("0x"):
         bytecode = bytecode[2:]
-    if len(bytecode) < 64:
+    bytecode = LINK_PLACEHOLDER_RE.sub(DUMMY_LINK_ADDRESS_HEX, bytecode)
+    if len(bytecode) < 64 or len(bytecode) % 2 != 0 or not re.fullmatch(r"[0-9a-fA-F]+", bytecode):
         raise ValueError(f"Empty or invalid deployedBytecode for {contract_name}")
 
     os.makedirs(OUT_DIR, exist_ok=True)

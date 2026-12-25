@@ -157,7 +157,7 @@ contract TreasuryFuzzHandler {
         proof[0] = epochSiblingForB[epoch];
         vm.prank(pharmacyB);
         try treasury.flagClaim(epoch, amt, amt, proof, keccak256("flag-b")) {
-            PBMRebateTreasury.DisputeResolution res = PBMRebateTreasury.DisputeResolution(resolutionSeed % 3);
+            ITreasuryTypes.DisputeResolution res = ITreasuryTypes.DisputeResolution(resolutionSeed % 3);
             vm.prank(council);
             treasury.resolveClaim(epoch, pharmacyB, res, keccak256("resolve-b"));
             ghost_flagAndResolveBOk += 1;

@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 const { buildAllocationMerklePackage } = require("../tools/merkle/allocations");
 
 describe("Ring-1 Custody, Privacy, Carry-Forward & Anti-Spam Hardening", function () {
@@ -132,7 +133,7 @@ describe("Ring-1 Custody, Privacy, Carry-Forward & Anti-Spam Hardening", functio
     timelock = await Timelock.deploy(1, [council.address], [ethers.ZeroAddress], council.address);
     await timelock.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await usdc.getAddress(),
       patientFund.address,
@@ -169,7 +170,7 @@ describe("Ring-1 Custody, Privacy, Carry-Forward & Anti-Spam Hardening", functio
       await treasury.clearExpiredProposal(0);
 
       // Re-propose, confirm, claim, and test 3-day MIN_EPOCH_DURATION
-      const FreshTreasury = await ethers.getContractFactory("PBMRebateTreasury");
+      const FreshTreasury = await getTreasuryFactory();
       const t2 = await FreshTreasury.deploy(
         await usdc.getAddress(),
         patientFund.address,
@@ -590,6 +591,75 @@ describe("Ring-1 Custody, Privacy, Carry-Forward & Anti-Spam Hardening", functio
       await treasury.connect(council).recallStaleCarryForward(pharmacyB.address);
       expect((await treasury.ring1State(pharmacyB.address)).carriedRoot).to.equal(0n);
       await assertZeroDeltaSolvency("after recallStaleCarryForward");
+    });
+  });
+
+  // =========================================================================
+  // 7. EIP-170 Runtime Ceiling & TreasuryDisputeLib Immutable Link
+  // =========================================================================
+  describe("7. EIP-170 Runtime Ceiling & TreasuryDisputeLib Immutable Link", function () {
+    it("keeps PBMRebateTreasury runtime bytecode <= 21,500 B and immutably embeds linked TreasuryDisputeLib", async function () {
+      const { deployTreasuryDisputeLib, getTreasuryFactory: getLinkedFactory } = require("./helpers/treasuryFactory");
+      const libAddr = await deployTreasuryDisputeLib();
+      const LinkedTreasury = await getLinkedFactory(undefined, libAddr);
+      const linkedInstance = await LinkedTreasury.deploy(
+        await usdc.getAddress(),
+        patientFund.address,
+        environmentalFund.address,
+        toUnits("2000"),
+        toUnits("100"),
+        council.address,
+        rootConfirmer.address,
+        await timelock.getAddress(),
+        guardian.address
+      );
+      await linkedInstance.waitForDeployment();
+      const treasuryCode = await ethers.provider.getCode(await linkedInstance.getAddress());
+      const runtimeBytes = (treasuryCode.length - 2) / 2;
+
+      const hre = require("hardhat");
+      expect(runtimeBytes).to.be.greaterThan(15_000);
+      if (!hre.__SOLIDITY_COVERAGE_RUNNING) {
+        expect(runtimeBytes).to.be.at.most(21_500);
+      }
+      expect(treasuryCode.toLowerCase()).to.include(libAddr.slice(2).toLowerCase());
+      expect(treasuryCode).to.not.include("__$");
+    });
+
+    it("executes scripts/deploy-timelock-and-treasury.js end-to-end with linked TreasuryDisputeLib", async function () {
+      const { main: deployMain } = require("../scripts/deploy-timelock-and-treasury");
+      const [deployer] = await ethers.getSigners();
+      const savedEnv = { ...process.env };
+      try {
+        process.env.TOKEN = await usdc.getAddress();
+        process.env.PATIENT_FUND = patientFund.address;
+        process.env.ENVIRONMENTAL_FUND = environmentalFund.address;
+        process.env.COUNCIL = council.address;
+        process.env.ROOT_CONFIRMER = rootConfirmer.address;
+        process.env.GUARDIAN = guardian.address;
+        process.env.INITIAL_DAILY_CAP = toUnits("2000").toString();
+        process.env.MINIMUM_EPOCH_VOLUME = toUnits("100").toString();
+        process.env.TIMELOCK_ADMIN = deployer.address;
+        process.env.TIMELOCK_PROPOSERS = council.address;
+        process.env.TIMELOCK_EXECUTORS = council.address;
+        process.env.TIMELOCK_MIN_DELAY_SECONDS = "60";
+        process.env.RENOUNCE_TIMELOCK_ADMIN = "true";
+
+        const deployed = await deployMain();
+        expect(ethers.isAddress(deployed.disputeLibAddress)).to.equal(true);
+        expect(ethers.isAddress(deployed.treasuryAddress)).to.equal(true);
+        expect(ethers.isAddress(deployed.verifierAddress)).to.equal(true);
+
+        const deployedTreasury = await ethers.getContractAt("PBMRebateTreasury", deployed.treasuryAddress);
+        const [isSolvent, delta] = await deployedTreasury.solvencyCheck();
+        expect(isSolvent).to.equal(true);
+        expect(delta).to.equal(0n);
+      } finally {
+        for (const k of Object.keys(process.env)) {
+          if (!(k in savedEnv)) delete process.env[k];
+        }
+        Object.assign(process.env, savedEnv);
+      }
     });
   });
 });

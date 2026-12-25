@@ -33,6 +33,7 @@ function resolveTimelockExecutors() {
 async function main() {
   const timelockAddress = requireEnv("TIMELOCK_ADDRESS");
   const treasuryAddress = requireEnv("TREASURY_ADDRESS");
+  const disputeLibAddress = requireEnv("DISPUTE_LIB_ADDRESS");
 
   const token = requireEnv("TOKEN");
   const patientFund = requireEnv("PATIENT_FUND");
@@ -71,10 +72,24 @@ async function main() {
     console.warn("TimelockController verification failed or already verified:", error.message);
   }
 
+  console.log("Verifying TreasuryDisputeLib at:", disputeLibAddress);
+  try {
+    await hre.run("verify:verify", {
+      address: disputeLibAddress,
+      constructorArguments: [],
+    });
+    console.log("TreasuryDisputeLib verification complete.");
+  } catch (error) {
+    console.warn("TreasuryDisputeLib verification failed or already verified:", error.message);
+  }
+
   console.log("Verifying PBMRebateTreasury at:", treasuryAddress);
   try {
     await hre.run("verify:verify", {
       address: treasuryAddress,
+      libraries: {
+        TreasuryDisputeLib: disputeLibAddress,
+      },
       constructorArguments: [
         token,
         patientFund,

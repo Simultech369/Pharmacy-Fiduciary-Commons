@@ -1,5 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
+const { getTreasuryFactory } = require("./helpers/treasuryFactory");
 
 /**
  * Dedicated regression suite locking down previously discovered and fixed defects
@@ -80,7 +81,7 @@ describe("Smart Contract Bug Regressions", function () {
     timelock = await Timelock.deploy(1n, [council.address], [ethers.ZeroAddress], council.address);
     await timelock.waitForDeployment();
 
-    const Treasury = await ethers.getContractFactory("PBMRebateTreasury");
+    const Treasury = await getTreasuryFactory();
     treasury = await Treasury.deploy(
       await token.getAddress(),
       patientFund.address,

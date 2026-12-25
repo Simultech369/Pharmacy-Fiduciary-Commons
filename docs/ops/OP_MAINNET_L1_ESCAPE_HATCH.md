@@ -59,7 +59,7 @@ To ensure L1 force-inclusion always has a comfortable human + multisig response 
 ## 4. OP Sepolia Rehearsal Gate (`D-08` Pre-Audit Checklist)
 
 Before freezing Ring-1 audit commit SHA:
-- [ ] Deploy `PBMRebateTreasury` (with constructor-bound `TreasuryVerifier`) + `TimelockController` to `optimismSepolia`.
+- [ ] Deploy `PBMRebateTreasury` (with deploy-time linked `TreasuryDisputeLib` and constructor-bound `TreasuryVerifier`) + `TimelockController` to `optimismSepolia`.
 - [ ] Verify contracts via `npx hardhat verify --network optimismSepolia ...`.
 - [ ] Run `node scripts/audit-deployment.js` against `optimismSepolia` and confirm role separation (`COUNCIL_ROLE`, `ROOT_CONFIRMER_ROLE`, `EXECUTOR_ROLE`, `GUARDIAN_ROLE`).
 - [ ] Execute a live L1 Sepolia -> L2 OP Sepolia `OptimismPortal.depositTransaction` drill:
