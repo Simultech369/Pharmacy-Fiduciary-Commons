@@ -5,18 +5,29 @@ const path = require("path");
 describe("Council Engine Verified Modules (tools/council/)", () => {
   const repoRoot = path.join(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the full tools/council unittest discovery suite (18 tests)", () => {
-    const cmd = 'python -B -m unittest tools/council/test_lifecycle_hooks.py tools/council/test_agent_reach_adapter.py tools/council/test_rlvr_ruler_reward_engine.py tools/council/test_statem_runbook_bridge.py tools/council/test_pbm_fraud_detector.py 2>&1';
+    const cmd = 'python -B -m unittest tools/council/tests/test_lifecycle_hooks.py tools/council/tests/test_agent_reach_adapter.py tools/council/tests/test_rlvr_ruler_reward_engine.py tools/council/tests/test_statem_runbook_bridge.py tools/council/tests/test_pbm_fraud_detector.py 2>&1';
     const output = execSync(cmd, {
       cwd: repoRoot,
+      env: councilEnv,
       encoding: "utf-8"
     });
 
