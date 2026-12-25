@@ -6,17 +6,27 @@ describe("PBM rebate formal invariants (SMT Z3 Bridge)", function () {
   this.timeout(60000);
   const repoRoot = path.resolve(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the PBM rebate formal invariant Python test suite", () => {
-    const cmd = "python -B -m unittest tools/council/test_pbm_rebate_formal_invariants.py 2>&1";
-    const output = execSync(cmd, { cwd: repoRoot, encoding: "utf-8" });
+    const cmd = "python -B -m unittest tools/council/tests/test_pbm_rebate_formal_invariants.py 2>&1";
+    const output = execSync(cmd, { cwd: repoRoot, env: councilEnv, encoding: "utf-8" });
     expect(output).to.match(/Ran 9 tests/);
     expect(output).to.include("OK");
   });

@@ -48,8 +48,8 @@ jobs:
 
       - name: Run Python/Z3 formal invariants & Hardhat bridge
         run: |
-          python -m unittest discover tools/council -p "test_pbm_rebate_formal_invariants.py"
-          python -m unittest discover tools/council -p "test_pbm_fraud_formal_invariants.py"
+          PYTHONPATH=tools/council:tools/council/experimental python -m unittest discover -s tools/council/tests -p "test_pbm_rebate_formal_invariants.py"
+          PYTHONPATH=tools/council:tools/council/experimental python -m unittest discover -s tools/council/tests -p "test_pbm_fraud_formal_invariants.py"
           npm run test:formal
 
       - name: Run Solhint, fail-closed Slither gate & EIP-170 bytecode size check

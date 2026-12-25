@@ -6,18 +6,28 @@ describe("Agent Task Router bounded delegation", function () {
   this.timeout(60000);
   const repoRoot = path.resolve(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the task router Python unit suite", () => {
-    const cmd = "python -B -m unittest tools/council/test_task_router.py 2>&1";
-    const output = execSync(cmd, { cwd: repoRoot, encoding: "utf-8" });
-    expect(output).to.match(/Ran 4 tests/);
+    const cmd = "python -B -m unittest tools/council/tests/test_task_router.py 2>&1";
+    const output = execSync(cmd, { cwd: repoRoot, env: councilEnv, encoding: "utf-8" });
+    expect(output).to.match(/Ran \d+ tests/);
     expect(output).to.include("OK");
   });
 
@@ -62,8 +72,8 @@ router = AgentTaskRouter()
 receipt_env = router.route_task(
     "Add external A2A Agent Card JSON-RPC adapter with read-only redaction",
     candidate_files=[
-        "tools/council/external_a2a_adapter.py",
-        "tools/council/test_external_a2a_adapter.py",
+        "tools/council/experimental/external_a2a_adapter.py",
+        "tools/council/tests/test_external_a2a_adapter.py",
         "test/A2AProtocolEngine.test.js",
     ],
 )

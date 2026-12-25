@@ -6,17 +6,27 @@ describe("Autonomous Patch Synthesis, Red-Team Probing & Chaos Resilience", func
   this.timeout(60000);
   const repoRoot = path.resolve(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the full autonomous patch synthesis, red-team, DLQ, and chaos unit tests (19 tests)", () => {
-    const cmd = 'python -B -m unittest tools/council/test_autonomous_patch_synthesis_pipeline.py tools/council/test_adversarial_red_team_engine.py tools/council/test_dead_letter_and_gateway.py tools/council/test_chaos_resilience_engine.py 2>&1';
-    const output = execSync(cmd, { cwd: repoRoot, encoding: "utf-8" });
+    const cmd = 'python -B -m unittest tools/council/tests/test_autonomous_patch_synthesis_pipeline.py tools/council/tests/test_adversarial_red_team_engine.py tools/council/tests/test_dead_letter_and_gateway.py tools/council/tests/test_chaos_resilience_engine.py 2>&1';
+    const output = execSync(cmd, { cwd: repoRoot, env: councilEnv, encoding: "utf-8" });
     expect(output).to.match(/Ran \d+ tests/);
     expect(output).to.include("OK");
   });

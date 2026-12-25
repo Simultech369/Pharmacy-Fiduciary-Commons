@@ -6,17 +6,27 @@ describe("Agent-to-Agent (A2A) Protocol & Heterogeneous Swarm Engine", function 
   this.timeout(60000);
   const repoRoot = path.resolve(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the full tools/council A2A unittest suite (22 tests)", () => {
-    const cmd = 'python -B -m unittest tools/council/test_a2a_protocol_engine.py tools/council/test_heterogeneous_jury_engine.py tools/council/test_distributed_merkle_state_sync.py tools/council/test_council_subcommittee_engine.py 2>&1';
-    const output = execSync(cmd, { cwd: repoRoot, encoding: "utf-8" });
+    const cmd = 'python -B -m unittest tools/council/tests/test_a2a_protocol_engine.py tools/council/tests/test_heterogeneous_jury_engine.py tools/council/tests/test_distributed_merkle_state_sync.py tools/council/tests/test_council_subcommittee_engine.py 2>&1';
+    const output = execSync(cmd, { cwd: repoRoot, env: councilEnv, encoding: "utf-8" });
     expect(output).to.include("OK");
   });
 
@@ -412,7 +422,7 @@ trace_dir = tempfile.mkdtemp()
 try:
     tracer = CouncilTelemetryTracer(trace_storage_dir=trace_dir)
     cmd = tracer.build_command_record(
-        command_argv=["python", "-m", "unittest", "tools/council/test_external_a2a_adapter.py"],
+        command_argv=["python", "-m", "unittest", "tools/council/tests/test_external_a2a_adapter.py"],
         executed=True,
         exit_code=0,
         stdout="OK\\n",

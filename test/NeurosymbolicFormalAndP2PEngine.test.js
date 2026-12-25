@@ -6,17 +6,27 @@ describe("Neurosymbolic Formal Prover, Multilingual AST & P2P Gossip Engine", fu
   this.timeout(60000);
   const repoRoot = path.resolve(__dirname, "..");
 
+  const councilEnv = {
+    ...process.env,
+    PYTHONPATH: [
+      path.join(repoRoot, "tools", "council"),
+      path.join(repoRoot, "tools", "council", "experimental"),
+      process.env.PYTHONPATH
+    ].filter(Boolean).join(path.delimiter)
+  };
+
   function runPython(code) {
     return execFileSync("python", ["-B", "-"], {
       cwd: repoRoot,
+      env: councilEnv,
       input: code,
       encoding: "utf-8"
     });
   }
 
   it("runs the full neurosymbolic, formal prover, AST, RLVR dataset, and P2P gossip unit tests (21 tests)", () => {
-    const cmd = 'python -B -m unittest tools/council/test_multilingual_ast_engine.py tools/council/test_formal_theorem_prover_engine.py tools/council/test_neurosymbolic_proof_planner.py tools/council/test_rlvr_dataset_exporter.py tools/council/test_p2p_gossip_transport.py 2>&1';
-    const output = execSync(cmd, { cwd: repoRoot, encoding: "utf-8" });
+    const cmd = 'python -B -m unittest tools/council/tests/test_multilingual_ast_engine.py tools/council/tests/test_formal_theorem_prover_engine.py tools/council/tests/test_neurosymbolic_proof_planner.py tools/council/tests/test_rlvr_dataset_exporter.py tools/council/tests/test_p2p_gossip_transport.py 2>&1';
+    const output = execSync(cmd, { cwd: repoRoot, env: councilEnv, encoding: "utf-8" });
     expect(output).to.match(/Ran \d+ tests/);
     expect(output).to.include("OK");
   });
