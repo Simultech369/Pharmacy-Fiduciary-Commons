@@ -48,4 +48,24 @@ describe("Dashboard credibility guardrails", function () {
     expect(dashboard).to.include("Contract-backed check");
     expect(dashboard).to.include('data-provenance="guided-local-demo"');
   });
+
+  it("enforces explicit StateM action poses, double-submit locks, offline guards, and non-blocking errors", function () {
+    const css = fs.readFileSync(path.join(__dirname, "..", "dashboard", "design-system.css"), "utf8");
+    expect(dashboard).to.include('id="action-status-banner"');
+    expect(dashboard).to.include('id="finalize-staging-bar"');
+    expect(dashboard).to.include('aria-live="polite"');
+    expect(dashboard).not.to.match(/<button[^>]*>\s*Submit\s*<\/button>/i);
+
+    expect(css).to.include("prefers-reduced-motion: reduce");
+    expect(css).to.include(":focus-visible");
+    expect(css).to.include('data-ui-pose="in-flight"');
+
+    for (const pose of ['IDLE: "idle"', 'STAGING: "staging"', 'IN_FLIGHT: "in-flight"', 'COMMITTED: "committed"', 'ERROR: "error"', 'OFFLINE: "offline"']) {
+      expect(web3Integration).to.include(pose);
+    }
+    expect(web3Integration).to.include("inFlightActions");
+    expect(web3Integration).to.include("formatUserFacingError");
+    expect(web3Integration).to.include("navigator.onLine");
+    expect(web3Integration).not.to.match(/\b(?:alert|confirm)\s*\(/);
+  });
 });

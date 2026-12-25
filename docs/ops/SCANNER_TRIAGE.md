@@ -124,6 +124,7 @@ Production high/medium entries:
 - `reentrancy-no-eth`: `PBMRebateTreasury.fundExclusionRemediation` (`_ds.exclusionRemediationReserve += amount` after `_pullExactTokens`).
   - Disposition: mitigated and regression-tested struct-level aliasing artifact after `TreasuryDisputeLib` extraction.
   - Rationale: Moving dispute/reserve accounting into `DisputeLedgerStore private _ds` causes Slither to alias `_ds.exclusionRemediationReserve` with other `_ds` struct fields read in role-gated functions. Incrementing `exclusionRemediationReserve` *after* `_pullExactTokens(msg.sender, amount)` is intentional so an adversarial ERC-20 `transferFrom` callback cannot observe unbacked reserve accounting before tokens arrive, and `fundExclusionRemediation` is `nonReentrant`.
+  - Maintainer Caveat: Because `scripts/check_slither_ci.py` matches triaged findings by `(impact, check, contract, function)`, any future modification to `fundExclusionRemediation` must re-verify its raw Slither detector trace manually rather than relying solely on the allowlist entry.
   - Regression: `test/PBMRebateTreasury.security.test.js` (`TreasuryReentrantToken`) proves `exclusionRemediationReserve` remains unchanged during callbacks and all guarded reentry attempts fail (`unexpectedSuccessCount == 0`); `test/PBMRebateTreasury.delta.test.js` proves short-paid fee-on-transfer pulls revert.
 
 Production low/informational entries:

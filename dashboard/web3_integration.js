@@ -72,6 +72,119 @@ let creditContract = null;
 let activeRoundId = 1n;
 let activeProjects = [];
 
+// Explicit StateM UI Poses (idle -> staging -> in-flight -> committed / error / offline)
+const ACTION_POSES = Object.freeze({
+  IDLE: "idle",
+  STAGING: "staging",
+  IN_FLIGHT: "in-flight",
+  COMMITTED: "committed",
+  ERROR: "error",
+  OFFLINE: "offline"
+});
+
+const inFlightActions = new Set();
+const actionStateMap = new Map();
+let actionRequestSeq = 0;
+
+function formatUserFacingError(err, fallback = "Action could not be completed. No on-chain state was changed.") {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "No network connection detected. Reconnect and retry; no on-chain change was committed.";
+  }
+  const code = err?.code ?? err?.info?.error?.code;
+  if (code === "ACTION_REJECTED" || code === 4001) {
+    return "Transaction cancelled in wallet. No on-chain change was committed.";
+  }
+  const raw = String(err?.reason || err?.shortMessage || err?.message || "").trim();
+  if (!raw) return fallback;
+  if (/failed to fetch|networkerror|network error|econnrefused|err_network|timeout/i.test(raw)) {
+    return "Network or local RPC node unreachable. Verify your connection and retry; no on-chain change was committed.";
+  }
+  // Strip raw JSON blobs / hex dumps / stack traces before rendering to users
+  const sanitized = raw
+    .replace(/\{[\s\S]*\}/g, "")
+    .replace(/0x[a-fA-F0-9]{16,}/g, "[hex]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!sanitized) return fallback;
+  return sanitized.length > 160 ? `${sanitized.slice(0, 157)}...` : sanitized;
+}
+
+function setActionPose(actionKey, pose, message = "", controlEl = null) {
+  actionStateMap.set(actionKey, pose);
+  const banner = document.getElementById("action-status-banner");
+  if (banner) {
+    banner.setAttribute("data-ui-pose", pose);
+    if (message && pose !== ACTION_POSES.IDLE) {
+      banner.textContent = message;
+      banner.classList.remove("hidden");
+    } else if (pose === ACTION_POSES.IDLE) {
+      banner.textContent = "";
+      banner.classList.add("hidden");
+    }
+  }
+  if (controlEl) {
+    controlEl.setAttribute("data-ui-pose", pose);
+    if (pose === ACTION_POSES.IN_FLIGHT) {
+      controlEl.disabled = true;
+      controlEl.setAttribute("aria-busy", "true");
+    } else {
+      controlEl.disabled = false;
+      controlEl.removeAttribute("aria-busy");
+      if (pose === ACTION_POSES.COMMITTED) {
+        controlEl.classList.remove("action-pulse-committed");
+        void controlEl.offsetWidth;
+        controlEl.classList.add("action-pulse-committed");
+      }
+    }
+  }
+}
+
+function beginActionFlight(actionKey, pendingMessage, controlEl = null) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setActionPose(
+      actionKey,
+      ACTION_POSES.OFFLINE,
+      "No network connection detected. Action blocked offline; no on-chain change was committed.",
+      controlEl
+    );
+    return null;
+  }
+  if (inFlightActions.has(actionKey)) {
+    return null;
+  }
+  inFlightActions.add(actionKey);
+  const requestToken = `${actionKey}:${++actionRequestSeq}`;
+  setActionPose(actionKey, ACTION_POSES.IN_FLIGHT, pendingMessage, controlEl);
+  return requestToken;
+}
+
+function endActionFlight(actionKey, pose, message, controlEl = null) {
+  inFlightActions.delete(actionKey);
+  setActionPose(actionKey, pose, message, controlEl);
+}
+
+window.FiduciaryActionStateMachine = {
+  ACTION_POSES,
+  getPose: (actionKey) => actionStateMap.get(actionKey) || ACTION_POSES.IDLE,
+  isInFlight: (actionKey) => inFlightActions.has(actionKey),
+  setActionPose,
+  beginActionFlight,
+  endActionFlight,
+  formatUserFacingError
+};
+
+function updateOfflineIndicator() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setActionPose(
+      "network",
+      ACTION_POSES.OFFLINE,
+      "Offline mode detected: network unavailable. Contract actions are paused until connection returns."
+    );
+  } else if (actionStateMap.get("network") === ACTION_POSES.OFFLINE) {
+    setActionPose("network", ACTION_POSES.IDLE, "");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const btnConnect = document.getElementById("btn-connect");
   if (btnConnect) {
@@ -90,13 +203,27 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const btnFinalize = document.getElementById("btn-finalize-round");
   if (btnFinalize) {
-    btnFinalize.addEventListener("click", finalizeCurrentRound);
+    btnFinalize.addEventListener("click", stageRoundFinalization);
+  }
+
+  const btnConfirmFinalize = document.getElementById("btn-confirm-finalize");
+  if (btnConfirmFinalize) {
+    btnConfirmFinalize.addEventListener("click", finalizeCurrentRound);
+  }
+
+  const btnCancelFinalize = document.getElementById("btn-cancel-finalize");
+  if (btnCancelFinalize) {
+    btnCancelFinalize.addEventListener("click", cancelStagedFinalization);
   }
 
   const btnLoadMore = document.getElementById("btn-load-more-events");
   if (btnLoadMore) {
     btnLoadMore.addEventListener("click", () => loadOnChainEvents(false));
   }
+
+  window.addEventListener("offline", updateOfflineIndicator);
+  window.addEventListener("online", updateOfflineIndicator);
+  updateOfflineIndicator();
 
   // Check if wallet is already connected
   checkWeb3Provider();
@@ -114,20 +241,44 @@ async function checkWeb3Provider() {
 }
 
 async function connectWallet() {
+  const btnConnect = document.getElementById("btn-connect");
   if (!window.ethereum) {
-    alert("No Ethereum browser extension detected. Please install MetaMask to use Web3 features.");
+    setActionPose(
+      "connect-wallet",
+      ACTION_POSES.ERROR,
+      "No Ethereum wallet extension detected. Install a compatible wallet to connect to local test contracts.",
+      btnConnect
+    );
     return;
   }
+
+  const token = beginActionFlight("connect-wallet", "Connecting wallet and checking local contract deployment...", btnConnect);
+  if (!token) return;
 
   try {
     provider = new ethers.BrowserProvider(window.ethereum);
     const accounts = await provider.send("eth_requestAccounts", []);
     if (accounts.length > 0) {
       await setupWeb3Connection(accounts[0]);
+      endActionFlight(
+        "connect-wallet",
+        isWeb3Connected ? ACTION_POSES.COMMITTED : ACTION_POSES.ERROR,
+        isWeb3Connected
+          ? "Wallet connected to local contracts. Static summary panels remain clearly labeled demo fixtures."
+          : "Wallet connected, but expected local contracts were not found on the active chain.",
+        btnConnect
+      );
+    } else {
+      endActionFlight("connect-wallet", ACTION_POSES.IDLE, "", btnConnect);
     }
   } catch (e) {
     console.error("Wallet connection failed:", e);
-    alert("Connection failed: " + e.message);
+    endActionFlight(
+      "connect-wallet",
+      ACTION_POSES.ERROR,
+      `Wallet connection failed: ${formatUserFacingError(e)}`,
+      btnConnect
+    );
   }
 }
 
@@ -445,11 +596,24 @@ async function loadProjectsFromContract() {
 }
 
 async function registerWithSignature() {
+  const btnRegister = document.getElementById("btn-register");
   const inputSig = document.getElementById("input-signature");
   if (!inputSig || !inputSig.value.trim()) {
-    alert("Please paste a valid registration authorization first.");
+    setActionPose(
+      "register-voter",
+      ACTION_POSES.ERROR,
+      "Paste a valid registration authorization JSON payload before registering.",
+      btnRegister
+    );
     return;
   }
+
+  const token = beginActionFlight(
+    "register-voter",
+    "Submitting voter self-registration transaction; waiting for wallet and chain receipt...",
+    btnRegister
+  );
+  if (!token) return;
 
   try {
     const authorization = JSON.parse(inputSig.value.trim());
@@ -466,10 +630,20 @@ async function registerWithSignature() {
       deadline,
       signature
     );
-    alert("Self-registration transaction sent. Waiting for confirmation...");
+    setActionPose(
+      "register-voter",
+      ACTION_POSES.IN_FLIGHT,
+      "Registration transaction broadcast. Waiting for on-chain receipt confirmation...",
+      btnRegister
+    );
     await tx.wait();
-    alert("Voter registered successfully!");
-    
+    endActionFlight(
+      "register-voter",
+      ACTION_POSES.COMMITTED,
+      `Voter registration committed on-chain for round ${activeRoundId}.`,
+      btnRegister
+    );
+
     // Refresh state
     const isReg = await pbContract.registeredVoters(activeRoundId, userAddress);
     updateVoterUI(isReg);
@@ -486,7 +660,12 @@ async function registerWithSignature() {
     await window.syncProxyProfile();
   } catch (e) {
     console.error("Self-registration transaction failed:", e);
-    alert("Registration failed: " + (e.reason || e.message));
+    endActionFlight(
+      "register-voter",
+      ACTION_POSES.ERROR,
+      `Registration failed: ${formatUserFacingError(e)}`,
+      btnRegister
+    );
   }
 }
 
@@ -610,20 +789,53 @@ window.castVote = async function(projectId) {
     return;
   }
 
+  const voteButtons = Array.from(document.querySelectorAll(".projects-grid button"));
+  const targetBtn = voteButtons[projectId] || null;
+  const actionKey = `cast-vote:${projectId}`;
+  const token = beginActionFlight(
+    actionKey,
+    `Submitting vote for project #${projectId}; waiting for wallet signature...`,
+    targetBtn
+  );
+  if (!token) return;
+
   try {
     console.log(`Casting vote on-chain for project ${projectId} in round ${activeRoundId}...`);
     const tx = await pbContract.castVote(activeRoundId, projectId);
-    alert("Vote transaction submitted. Waiting for confirmation...");
+    setActionPose(
+      actionKey,
+      ACTION_POSES.IN_FLIGHT,
+      `Vote transaction broadcast for project #${projectId}. Waiting for confirmation receipt...`,
+      targetBtn
+    );
     await tx.wait();
-    alert("Vote cast successfully!");
+    endActionFlight(
+      actionKey,
+      ACTION_POSES.COMMITTED,
+      `Vote committed on-chain for project #${projectId} in round ${activeRoundId}.`,
+      targetBtn
+    );
     await loadProjectsFromContract();
   } catch (e) {
     console.error("On-chain voting failed:", e);
-    alert("Voting failed: " + (e.reason || e.message));
+    endActionFlight(
+      actionKey,
+      ACTION_POSES.ERROR,
+      `Voting failed: ${formatUserFacingError(e)}`,
+      targetBtn
+    );
   }
 };
 
 async function previewFinalization() {
+  const btnPreview = document.getElementById("btn-preview-finalize");
+  const token = beginActionFlight(
+    "preview-finalize",
+    "Running read-only finalization simulation against contract state...",
+    btnPreview
+  );
+  if (!token) return;
+
   try {
     const tokenAddress = await pbContract.token();
     const tokenContract = new ethers.Contract(tokenAddress, [
@@ -682,27 +894,92 @@ async function previewFinalization() {
       previewWarning.style.display = "block";
       previewWarning.innerText = "Insufficient liquidity: finalization may record or expose underbacking. Please top up the contract to keep claims fully liquid.";
     }
+    endActionFlight(
+      "preview-finalize",
+      ACTION_POSES.COMMITTED,
+      `Dry-run finalization preview complete for round ${activeRoundId}. No on-chain state was changed.`,
+      btnPreview
+    );
   } catch (err) {
     console.error("Preview finalization failed:", err);
-    alert("Preview finalization failed: " + (err.reason || err.message));
+    endActionFlight(
+      "preview-finalize",
+      ACTION_POSES.ERROR,
+      `Preview finalization failed: ${formatUserFacingError(err)}`,
+      btnPreview
+    );
   }
 }
 
-async function finalizeCurrentRound() {
-  if (!confirm("Are you sure you want to finalize the current round? This will allocate matching shares to all projects based on the squared vote weights and freeze the round.")) {
-    return;
+function stageRoundFinalization() {
+  const stagingBar = document.getElementById("finalize-staging-bar");
+  const btnFinalize = document.getElementById("btn-finalize-round");
+  if (inFlightActions.has("finalize-round")) return;
+  if (stagingBar) {
+    stagingBar.classList.remove("hidden");
+    stagingBar.setAttribute("data-ui-pose", ACTION_POSES.STAGING);
   }
+  setActionPose(
+    "finalize-round",
+    ACTION_POSES.STAGING,
+    `Staging round ${activeRoundId} finalization: review dry-run results, then select Confirm Finalize Round or Cancel.`,
+    btnFinalize
+  );
+}
+
+function cancelStagedFinalization() {
+  const stagingBar = document.getElementById("finalize-staging-bar");
+  const btnFinalize = document.getElementById("btn-finalize-round");
+  if (stagingBar) {
+    stagingBar.classList.add("hidden");
+    stagingBar.setAttribute("data-ui-pose", ACTION_POSES.IDLE);
+  }
+  setActionPose("finalize-round", ACTION_POSES.IDLE, "", btnFinalize);
+}
+
+async function finalizeCurrentRound() {
+  const btnConfirm = document.getElementById("btn-confirm-finalize");
+  const btnFinalize = document.getElementById("btn-finalize-round");
+  const stagingBar = document.getElementById("finalize-staging-bar");
+  const token = beginActionFlight(
+    "finalize-round",
+    `Finalizing round ${activeRoundId} on-chain; waiting for wallet confirmation...`,
+    btnConfirm || btnFinalize
+  );
+  if (!token) return;
+  if (btnFinalize) btnFinalize.disabled = true;
 
   try {
     console.log(`Finalizing round ${activeRoundId} on-chain...`);
     const tx = await pbContract.finalizeRound(activeRoundId);
-    alert("Finalization transaction submitted. Waiting for confirmation...");
+    setActionPose(
+      "finalize-round",
+      ACTION_POSES.IN_FLIGHT,
+      `Finalization transaction broadcast for round ${activeRoundId}. Waiting for receipt...`,
+      btnConfirm || btnFinalize
+    );
     await tx.wait();
-    alert("Round finalized successfully!");
+    if (stagingBar) {
+      stagingBar.classList.add("hidden");
+      stagingBar.setAttribute("data-ui-pose", ACTION_POSES.IDLE);
+    }
+    endActionFlight(
+      "finalize-round",
+      ACTION_POSES.COMMITTED,
+      `Round ${activeRoundId} finalized and committed on-chain.`,
+      btnFinalize
+    );
     await fetchLiveState();
   } catch (err) {
     console.error("Finalization failed:", err);
-    alert("Finalization failed: " + (err.reason || err.message));
+    endActionFlight(
+      "finalize-round",
+      ACTION_POSES.ERROR,
+      `Finalization failed: ${formatUserFacingError(err)}`,
+      btnConfirm || btnFinalize
+    );
+  } finally {
+    if (btnFinalize) btnFinalize.disabled = false;
   }
 }
 
@@ -899,20 +1176,22 @@ window.verifyVisualReceiptFlow = function() {
   if (!window.sampleReceiptData) {
     window.generateVisualReceiptSample();
   }
-
-  alert("Receipt sample inspection:\n\n" +
-        "1. Voter EIP-191 Envelope: SAMPLE SHAPE (binds chain ID 31337 and proxy address fields)\n" +
-        "2. Relayer EIP-712 Attestation: SAMPLE SHAPE (trusted issuer and bytes32 policy fields present)\n" +
-        "3. Privacy Blinding: SAMPLE ONLY (domain-separated keyed hash; production unlinkability is not proven here)\n" +
-        "4. Request Ledger State: SAMPLE ONLY (completed status field present; no live database lock is proven here)\n\n" +
-        "Sample receipt fields are structurally present.");
+  const inspectBtn = document.getElementById("btn-inspect-receipt");
+  setActionPose(
+    "inspect-receipt",
+    ACTION_POSES.COMMITTED,
+    "Sample receipt shape verified: EIP-191 voter envelope, EIP-712 issuer attestation, keyed-hash blinding, and ledger fields are structurally present (sample fixture only; no live chain or DB proof).",
+    inspectBtn
+  );
 };
 
 window.copyReceiptJson = function() {
   const outputEl = document.getElementById("receipt-json-output");
-  if (outputEl && outputEl.textContent) {
+  if (outputEl && outputEl.textContent && navigator.clipboard) {
     navigator.clipboard.writeText(outputEl.textContent).then(() => {
-      alert("Receipt JSON copied to clipboard!");
+      setActionPose("copy-receipt", ACTION_POSES.COMMITTED, "Sample receipt JSON copied to clipboard.");
+    }).catch((err) => {
+      setActionPose("copy-receipt", ACTION_POSES.ERROR, `Copy failed: ${formatUserFacingError(err)}`);
     });
   }
 };

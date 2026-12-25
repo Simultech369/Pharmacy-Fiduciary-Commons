@@ -201,6 +201,36 @@ def run_compliance_checks():
         if "may finalize while recording shortfall" not in js_content:
             errors.append("Solvency Parity Violation: web3_integration.js is missing mandatory debt copy 'may finalize while recording shortfall'.")
 
+        # 8. StateM Action Poses & Vibe-Coded Smell Gate (P3.25 / P3.27 / P3D)
+        for required_token in (
+            "ACTION_POSES",
+            "inFlightActions",
+            "formatUserFacingError",
+            "navigator.onLine",
+            "data-ui-pose",
+        ):
+            if required_token not in js_content:
+                errors.append(
+                    f"Action State Machine Violation: web3_integration.js is missing required state/lock primitive '{required_token}'."
+                )
+        if re.search(r'\b(?:alert|confirm)\s*\(', js_content):
+            errors.append(
+                "Smell Gate Violation: web3_integration.js contains blocking alert()/confirm() modals; use non-blocking aria-live action poses and staging controls."
+            )
+
+    if os.path.exists(css_path):
+        with open(css_path, "r", encoding="utf-8") as f_smell_css:
+            smell_css = f_smell_css.read()
+        if "prefers-reduced-motion: reduce" not in smell_css:
+            errors.append("Accessibility Smell Gate Violation: design-system.css is missing '@media (prefers-reduced-motion: reduce)'.")
+        if ":focus-visible" not in smell_css:
+            errors.append("Accessibility Smell Gate Violation: design-system.css is missing ':focus-visible' keyboard focus ring styling.")
+
+    if 'id="action-status-banner"' not in content or 'aria-live="polite"' not in content:
+        errors.append("Accessibility Smell Gate Violation: index.html is missing #action-status-banner with aria-live=\"polite\".")
+    if re.search(r'<button[^>]*>\s*Submit\s*</button>', content, re.IGNORECASE):
+        errors.append("UX Copy Smell Gate Violation: index.html contains a generic 'Submit' button label; name the concrete action instead.")
+
     # 1. Total inline styles audit
     style_matches = re.findall(r'style="[^"]*"', content)
     total_inline_styles = len(style_matches)
