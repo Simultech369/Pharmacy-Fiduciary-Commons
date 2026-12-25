@@ -1900,4 +1900,87 @@
     font-weight: 600;
     cursor: pointer;
   }
+
+  /* StateM Action Poses (idle -> staging -> in-flight -> committed / error / offline) */
+  .action-status-banner {
+    margin: 0 0 1rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: var(--border-radius-card);
+    border: 1px solid var(--border-color);
+    background: var(--panel-bg);
+    color: var(--text-main);
+    font-size: 0.9rem;
+    line-height: 1.45;
+    transition: border-color var(--transition-speed) var(--transition-timing),
+                background var(--transition-speed) var(--transition-timing);
+  }
+
+  .action-status-banner[data-ui-pose="staging"] {
+    border-color: var(--accent-orange);
+    background: rgba(138, 91, 24, 0.08);
+  }
+
+  .action-status-banner[data-ui-pose="in-flight"] {
+    border-color: var(--accent-blue);
+    background: rgba(46, 95, 138, 0.08);
+  }
+
+  .action-status-banner[data-ui-pose="committed"] {
+    border-color: var(--accent-green);
+    background: rgba(47, 104, 70, 0.08);
+    color: var(--accent-green-text);
+  }
+
+  .action-status-banner[data-ui-pose="error"],
+  .action-status-banner[data-ui-pose="offline"] {
+    border-color: var(--accent-red);
+    background: rgba(160, 58, 58, 0.08);
+    color: var(--accent-red-text);
+  }
+
+  .finalize-staging-bar {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-radius: var(--border-radius-card);
+    border: 1px solid var(--accent-orange);
+    background: rgba(138, 91, 24, 0.08);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .finalize-staging-text {
+    font-size: 0.88rem;
+    color: var(--text-main);
+    flex: 1 1 240px;
+  }
+
+  .finalize-staging-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .btn-staging-cancel {
+    background: var(--bg-darker);
+    color: var(--text-main);
+    border: 1px solid var(--border-color);
+  }
+
+  button[data-ui-pose="in-flight"],
+  button[aria-busy="true"] {
+    opacity: 0.65;
+    cursor: progress;
+  }
+
+  @keyframes action-confirm-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(47, 104, 70, 0.35); }
+    100% { box-shadow: 0 0 0 6px rgba(47, 104, 70, 0); }
+  }
+
+  .action-pulse-committed {
+    animation: action-confirm-pulse 0.25s cubic-bezier(0.16, 1, 0.3, 1) 1;
+  }
 }

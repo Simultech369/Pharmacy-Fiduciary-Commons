@@ -871,6 +871,7 @@
   </header>
 
   <main id="main-content" tabindex="-1" role="main">
+    <div id="action-status-banner" class="action-status-banner hidden" role="status" aria-live="polite" data-ui-pose="idle"></div>
 
     <!-- Cloud Connection Security Containment Notice -->
     <section class="panel panel-containment-safeguards">
@@ -1177,6 +1178,13 @@
           <div class="council-actions-row">
             <button id="btn-preview-finalize" class="btn-vote btn-council-preview" aria-label="Preview participatory budgeting finalization (dry-run)">Preview Finalization (Dry-Run)</button>
             <button id="btn-finalize-round" class="btn-vote btn-council-finalize" aria-label="Finalize current participatory budgeting round">Finalize Current Round</button>
+          </div>
+          <div id="finalize-staging-bar" class="finalize-staging-bar hidden" role="region" aria-live="polite" data-ui-pose="idle">
+            <span class="finalize-staging-text">Review finalization: allocate matching shares from squared votes and freeze the current round.</span>
+            <div class="finalize-staging-actions">
+              <button id="btn-confirm-finalize" type="button" class="btn-vote btn-council-finalize" aria-label="Confirm round finalization on-chain">Confirm Finalize Round</button>
+              <button id="btn-cancel-finalize" type="button" class="btn-vote btn-staging-cancel" aria-label="Cancel staged round finalization">Cancel</button>
+            </div>
           </div>
           <div id="finalize-preview-results" class="finalize-preview-box">
             <h5 class="finalize-preview-title">Dry-Run Simulation Output:</h5>
