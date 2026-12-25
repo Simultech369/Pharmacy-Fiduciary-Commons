@@ -309,18 +309,29 @@ library TreasuryDisputeLib {
         emit ClaimFlagged(epoch, caller, amount, evidenceHash);
     }
 
-    function prepareExclusionFlag(
+    function validateExclusionFlag(
         DisputeLedgerStore storage s,
         address caller,
         uint256 epoch,
         uint256 amount,
         bytes32 evidenceHash
-    ) external returns (uint256 bond) {
+    ) external view returns (uint256 bond) {
         bond = s.exclusionDisputeBond;
         if (bond == 0 && s.requireExclusionCredential) {
             revert ITreasuryTypes.ExclusionCredentialRequired();
         }
-        _recordExclusionFlag(s, epoch, caller, amount, evidenceHash, bond, false);
+        _validateExclusionFlag(s, epoch, caller, amount, evidenceHash);
+    }
+
+    function commitExclusionFlag(
+        DisputeLedgerStore storage s,
+        address caller,
+        uint256 epoch,
+        uint256 amount,
+        bytes32 evidenceHash,
+        uint256 bond
+    ) external {
+        _commitExclusionFlag(s, epoch, caller, amount, evidenceHash, bond);
     }
 
     function flagExclusionWithCredential(
@@ -352,8 +363,9 @@ library TreasuryDisputeLib {
             revert ITreasuryTypes.InvalidSignature();
         }
 
+        _validateExclusionFlag(s, epoch, caller, amount, evidenceHash);
         s.authNonces[caller] = nonce + 1;
-        _recordExclusionFlag(s, epoch, caller, amount, evidenceHash, 0, true);
+        _commitExclusionFlag(s, epoch, caller, amount, evidenceHash, 0);
     }
 
     function approveExclusionClaim(
@@ -533,15 +545,13 @@ library TreasuryDisputeLib {
         return (address(0), 0);
     }
 
-    function _recordExclusionFlag(
+    function _validateExclusionFlag(
         DisputeLedgerStore storage s,
         uint256 epoch,
         address pharmacy,
         uint256 amount,
-        bytes32 evidenceHash,
-        uint256 bond,
-        bool emitImmediately
-    ) private {
+        bytes32 evidenceHash
+    ) private view {
         if (evidenceHash == bytes32(0)) revert ITreasuryTypes.ZeroEvidenceHash();
         if (epoch != s.currentEpoch) revert ITreasuryTypes.CanOnlyFlagCurrentEpoch();
         if (s.sanctioned[pharmacy]) revert ITreasuryTypes.Sanctioned();
@@ -552,7 +562,16 @@ library TreasuryDisputeLib {
         if (s.epochMerkleRoot[epoch] == bytes32(0)) revert ITreasuryTypes.NoRootForEpoch();
         if (amount > s.dailyVolumeCap) revert ITreasuryTypes.DailyCapExceeded();
         if (amount > s.hardAbsoluteVolumeCap) revert ITreasuryTypes.HardCapExceeded();
+    }
 
+    function _commitExclusionFlag(
+        DisputeLedgerStore storage s,
+        uint256 epoch,
+        address pharmacy,
+        uint256 amount,
+        bytes32 evidenceHash,
+        uint256 bond
+    ) private {
         s.disputeUsedInEpoch[epoch][pharmacy] = true;
         s.hasClaimed[epoch][pharmacy] = true;
         s.flaggedAmount[epoch][pharmacy] = amount;
@@ -565,9 +584,7 @@ library TreasuryDisputeLib {
             s.totalExclusionBonds += bond;
         }
 
-        if (emitImmediately) {
-            emit ExclusionClaimFlagged(epoch, pharmacy, amount, evidenceHash);
-        }
+        emit ExclusionClaimFlagged(epoch, pharmacy, amount, evidenceHash);
     }
 
     function _settleExclusionRelease(

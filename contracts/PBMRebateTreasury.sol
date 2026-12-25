@@ -601,11 +601,11 @@ contract PBMRebateTreasury is
         nonReentrant
     {
         _requireNotPaused();
-        uint256 bond = TreasuryDisputeLib.prepareExclusionFlag(_ds, msg.sender, epoch, amount, evidenceHash);
+        uint256 bond = TreasuryDisputeLib.validateExclusionFlag(_ds, msg.sender, epoch, amount, evidenceHash);
         if (bond > 0) {
             _pullExactTokens(msg.sender, bond);
         }
-        emit ExclusionClaimFlagged(epoch, msg.sender, amount, evidenceHash);
+        TreasuryDisputeLib.commitExclusionFlag(_ds, msg.sender, epoch, amount, evidenceHash, bond);
     }
 
     function flagExclusionWithCredential(
