@@ -872,6 +872,7 @@
 
   <main id="main-content" tabindex="-1" role="main">
     <div id="action-status-banner" class="action-status-banner hidden" role="status" aria-live="polite" data-ui-pose="idle"></div>
+    <div id="network-warning-banner" class="network-warning-banner hidden" role="alert" aria-live="assertive"><span>Network warning: verify connected local test chain.</span></div>
 
     <!-- Cloud Connection Security Containment Notice -->
     <section class="panel panel-containment-safeguards">
@@ -894,7 +895,7 @@
         </div>
         <div class="tour-header-actions">
           <a href="../ONBOARDING.md" target="_blank" rel="noopener noreferrer" class="tour-docs-link">Open ONBOARDING.md</a>
-          <button id="btn-toggle-tour" class="btn-vote btn-toggle-tour-custom" aria-controls="tour-content-body" aria-expanded="true" onclick="toggleOnboardingTour()">Hide Tour</button>
+          <button id="btn-toggle-tour" type="button" class="btn-vote btn-toggle-tour-custom" aria-controls="tour-content-body" aria-expanded="true">Hide Tour</button>
         </div>
       </div>
 
@@ -1030,7 +1031,7 @@
       <div class="control-row">
         <div>
           <label for="pbm-selector" class="pbm-selector-label">Select synthetic PBM fixture:</label>
-          <select id="pbm-selector" class="select-pbm" onchange="updateOmissions()" aria-label="Filter claims by Pharmacy Benefit Manager">
+          <select id="pbm-selector" class="select-pbm" aria-label="Filter claims by Pharmacy Benefit Manager">
             <option value="northstar">Northstar Benefit Services</option>
             <option value="harbor">Harbor Claims Cooperative</option>
             <option value="summit">Summit Rx Administration</option>
@@ -1088,7 +1089,7 @@
             <thead>
               <tr>
                 <th scope="col">Pharmacy</th>
-                <th scope="col">Gross Claims</th>
+                <th scope="col" class="num-col">Gross Claims</th>
                 <th scope="col">Status</th>
                 <th scope="col">Details</th>
               </tr>
@@ -1096,19 +1097,19 @@
             <tbody>
               <tr>
                 <td class="pharmacy-addr">0x7099...79C8</td>
-                <td class="font-weight-600">$12,450.00</td>
+                <td class="font-weight-600 num-col">$12,450.00</td>
                 <td><span class="badge-claim-status claimed">Claimed</span></td>
                 <td class="td-muted-small">Q1 2026 Core</td>
               </tr>
               <tr>
                 <td class="pharmacy-addr">0x3C44...93BC</td>
-                <td class="font-weight-600">$8,900.00</td>
+                <td class="font-weight-600 num-col">$8,900.00</td>
                 <td><span class="badge-claim-status claimed">Claimed</span></td>
                 <td class="td-muted-small">Q1 2026 Special</td>
               </tr>
               <tr>
                 <td class="pharmacy-addr">0x90F8...8AD5</td>
-                <td class="font-weight-600">$14,200.00</td>
+                <td class="font-weight-600 num-col">$14,200.00</td>
                 <td><span class="badge-claim-status flagged">Disputed</span></td>
                 <td>
                   <div class="appeal-timer">
@@ -1118,7 +1119,7 @@
               </tr>
               <tr>
                 <td class="pharmacy-addr">0x15d3...6a7c</td>
-                <td class="font-weight-600">$6,120.00</td>
+                <td class="font-weight-600 num-col">$6,120.00</td>
                 <td><span class="badge-claim-status claimed">Claimed</span></td>
                 <td class="td-muted-small">Q1 2026 Core</td>
               </tr>
@@ -1202,6 +1203,7 @@
           <div id="voter-reg-action" class="voter-reg-action-row">
             <label for="input-signature" class="sr-only">Registration authorization JSON</label>
             <input type="text" id="input-signature" aria-label="Registration authorization JSON" placeholder="Paste registration authorization JSON" class="select-pbm input-signature-json">
+            <button id="btn-voter-connect-cta" type="button" class="btn-vote" aria-label="Connect wallet to check voter registration">Connect Wallet</button>
             <button id="btn-register" class="btn-vote btn-voter-register" aria-label="Register voter with signature JSON">Register Voter</button>
           </div>
         </div>
@@ -1222,7 +1224,7 @@
               <div id="proj-0-votes" class="matching-votes">120 votes</div>
             </div>
             <div>
-              <button class="btn-vote" onclick="castVote(0)" aria-label="Vote for Co-op Pharmacy Solar Grid">Vote</button>
+              <button type="button" class="btn-vote js-cast-vote" data-project-id="0" aria-label="Vote for Co-op Pharmacy Solar Grid">Vote</button>
             </div>
           </div>
 
@@ -1241,7 +1243,7 @@
               <div id="proj-1-votes" class="matching-votes">195 votes</div>
             </div>
             <div>
-              <button class="btn-vote" onclick="castVote(1)" aria-label="Vote for Free Insulin Dispensary">Vote</button>
+              <button type="button" class="btn-vote js-cast-vote" data-project-id="1" aria-label="Vote for Free Insulin Dispensary">Vote</button>
             </div>
           </div>
 
@@ -1260,7 +1262,7 @@
               <div id="proj-2-votes" class="matching-votes">64 votes</div>
             </div>
             <div>
-              <button class="btn-vote" onclick="castVote(2)" aria-label="Vote for Zero-Emission Micro-Logistics">Vote</button>
+              <button type="button" class="btn-vote js-cast-vote" data-project-id="2" aria-label="Vote for Zero-Emission Micro-Logistics">Vote</button>
             </div>
           </div>
         </div>
@@ -1391,8 +1393,8 @@
       </div>
 
       <div class="inspector-btn-row">
-        <button id="btn-sample-receipt" class="btn-vote btn-sample-receipt-custom" onclick="generateVisualReceiptSample()" aria-label="Generate sample visual receipt envelope">Generate Sample</button>
-        <button id="btn-inspect-receipt" class="btn-vote btn-inspect-receipt-custom" onclick="verifyVisualReceiptFlow()" aria-label="Inspect visual receipt verification pipeline">Inspect Receipt</button>
+        <button id="btn-sample-receipt" type="button" class="btn-vote btn-sample-receipt-custom" aria-label="Generate sample visual receipt envelope">Generate Sample</button>
+        <button id="btn-inspect-receipt" type="button" class="btn-vote btn-inspect-receipt-custom" aria-label="Inspect visual receipt verification pipeline">Inspect Receipt</button>
       </div>
 
       <!-- Step-by-Step Flow Pipeline -->
@@ -1440,7 +1442,7 @@
       <div id="receipt-code-box" class="receipt-code-box-custom">
         <div class="receipt-code-box-header">
           <span>Sample Receipt JSON:</span>
-          <button class="btn-vote btn-copy-json-custom" onclick="copyReceiptJson()" aria-label="Copy sample receipt JSON to clipboard">Copy JSON</button>
+          <button id="btn-copy-receipt-json" type="button" class="btn-vote btn-copy-json-custom" aria-label="Copy sample receipt JSON to clipboard">Copy JSON</button>
         </div>
         <pre id="receipt-json-output" class="receipt-json-output-custom"></pre>
       </div>
@@ -1456,19 +1458,47 @@
   </footer>
 
   <script>
-    function toggleOnboardingTour() {
+    const UI_PREF_TOUR_KEY = "pfc.ui.tourCollapsed";
+    const UI_PREF_PBM_KEY = "pfc.ui.pbmFixture";
+    const ALLOWED_PBM_KEYS = new Set(["northstar", "harbor", "summit"]);
+
+    function safeStorageGet(key) {
+      try {
+        return window.localStorage.getItem(key);
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function safeStorageSet(key, value) {
+      try {
+        window.localStorage.setItem(key, value);
+      } catch (_err) {
+        // Ignore storage errors in private/restricted browsing modes
+      }
+    }
+
+    function applyOnboardingTourState(collapsed) {
       const body = document.getElementById("tour-content-body");
       const btn = document.getElementById("btn-toggle-tour");
-      const isCollapsed = body.classList.contains("collapsed");
-      if (isCollapsed) {
-        body.classList.remove("collapsed");
-        btn.textContent = "Hide Tour";
-        btn.setAttribute("aria-expanded", "true");
-      } else {
+      if (!body || !btn) return;
+      if (collapsed) {
         body.classList.add("collapsed");
         btn.textContent = "Show Tour";
         btn.setAttribute("aria-expanded", "false");
+      } else {
+        body.classList.remove("collapsed");
+        btn.textContent = "Hide Tour";
+        btn.setAttribute("aria-expanded", "true");
       }
+    }
+
+    function toggleOnboardingTour() {
+      const body = document.getElementById("tour-content-body");
+      if (!body) return;
+      const nextCollapsed = !body.classList.contains("collapsed");
+      applyOnboardingTourState(nextCollapsed);
+      safeStorageSet(UI_PREF_TOUR_KEY, String(nextCollapsed));
     }
 
     // Synthetic omission fixtures. Production data must pass the provenance guard below.
@@ -1525,7 +1555,10 @@
     }
 
     function updateOmissions() {
-      const pbmKey = document.getElementById("pbm-selector").value;
+      const selector = document.getElementById("pbm-selector");
+      const rawKey = selector ? selector.value : "northstar";
+      const pbmKey = ALLOWED_PBM_KEYS.has(rawKey) ? rawKey : "northstar";
+      safeStorageSet(UI_PREF_PBM_KEY, pbmKey);
       const data = pbmData[pbmKey];
       assertDisplayableOmissionDataset(data);
 
@@ -1568,6 +1601,32 @@
       });
     }
 
+    // Restore non-sensitive UI preferences and wire strict-CSP event listeners
+    const savedTourCollapsed = safeStorageGet(UI_PREF_TOUR_KEY);
+    if (savedTourCollapsed === "true") {
+      applyOnboardingTourState(true);
+    }
+    const savedPbm = safeStorageGet(UI_PREF_PBM_KEY);
+    const pbmSelectorEl = document.getElementById("pbm-selector");
+    if (pbmSelectorEl && savedPbm && ALLOWED_PBM_KEYS.has(savedPbm)) {
+      pbmSelectorEl.value = savedPbm;
+    }
+    if (pbmSelectorEl) {
+      pbmSelectorEl.addEventListener("change", updateOmissions);
+    }
+    const tourBtnEl = document.getElementById("btn-toggle-tour");
+    if (tourBtnEl) {
+      tourBtnEl.addEventListener("click", toggleOnboardingTour);
+    }
+    document.querySelectorAll(".js-cast-vote").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = Number(btn.getAttribute("data-project-id"));
+        if (Number.isInteger(pid) && typeof window.castVote === "function") {
+          window.castVote(pid);
+        }
+      });
+    });
+
     // Initial load for omissions
     updateOmissions();
 
@@ -1601,11 +1660,13 @@
       const poolAmount = window.TOTAL_MATCHING_POOL !== undefined ? window.TOTAL_MATCHING_POOL : TOTAL_MATCHING_POOL;
 
       window.projects.forEach((p, idx) => {
-        const share = weights[idx] / totalWeight;
+        const share = totalWeight > 0 ? weights[idx] / totalWeight : 0;
         const matchingAmount = Math.round(share * poolAmount);
 
-        document.getElementById(`proj-${p.id}-votes`).innerText = `${p.votes} votes`;
-        document.getElementById(`proj-${p.id}-match`).innerText = `$${matchingAmount.toLocaleString()}`;
+        const votesEl = document.getElementById(`proj-${p.id}-votes`);
+        const matchEl = document.getElementById(`proj-${p.id}-match`);
+        if (votesEl) votesEl.innerText = `${p.votes} votes`;
+        if (matchEl) matchEl.innerText = `$${matchingAmount.toLocaleString()}`;
       });
     };
 

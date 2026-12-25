@@ -38,6 +38,10 @@ function checkScriptTags(html) {
     fail("Frontend build contains inline script; production CSP expects local script assets only.");
   }
 
+  if (/\son[a-z]+\s*=/i.test(html)) {
+    fail("Frontend build contains inline event handler attribute (on*=); strict CSP script-src 'self' forbids inline handlers.");
+  }
+
   const scriptRegex = /<script\s+[^>]*src=["']([^"']+)["'][^>]*>/gi;
   let match;
   while ((match = scriptRegex.exec(html)) !== null) {
@@ -108,6 +112,7 @@ function checkDistFreshness() {
   const sourceFiles = [
     path.join(rootDir, "dashboard", "index.html"),
     path.join(rootDir, "dashboard", "design-system.css"),
+    path.join(rootDir, "dashboard", "web3_integration.js"),
     path.join(rootDir, "scripts", "build-dashboard.js")
   ];
 

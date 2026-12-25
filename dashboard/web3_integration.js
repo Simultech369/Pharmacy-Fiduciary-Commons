@@ -35,7 +35,7 @@ let treasuryAddress = DEPLOYMENT_CONFIG[31337].treasuryAddress;
 
 const PB_ABI = [
   "function currentRound() view returns (uint256)",
-  "function rounds(uint256) view returns (uint256 matchingPool, uint8 state, uint256 projectCount, uint256 finalizedAt, uint256 freshMatchingPool)",
+  "function rounds(uint256) view returns (uint256 matchingPool, uint8 state, uint256 projectCount, uint256 finalizedAt, uint256 freshMatchingPool, bool isZKMode)",
   "function roundProjects(uint256, uint256) view returns (string title, address recipient, uint256 voteCount, bool active)",
   "function registeredVoters(uint256, address) view returns (bool)",
   "function castVote(uint256 roundId, uint256 projectId) external",
@@ -46,7 +46,11 @@ const PB_ABI = [
   "function council() view returns (address)",
   "function previewFinalize(uint256 roundId) view returns (address[] projects, uint256[] expectedShares, uint256 actualBalance, uint256 totalRequiredAfterFinalize, bool isSufficient)",
   "function dryRunFinalize(uint256 roundId) view returns (address[] projects, uint256[] expectedShares, uint256 actualBalance, uint256 totalRequiredAfterFinalize, bool isSufficient)",
-  "function finalizeRound(uint256 roundId) external"
+  "function finalizeRound(uint256 roundId) external",
+  "event VoterRegistered(uint256 indexed roundId, address indexed voter, bool status)",
+  "event MockZKRegistrationUsed(uint256 indexed roundId, bytes32 indexed nullifier)",
+  "event VoteCast(uint256 indexed roundId, address indexed voter, uint256 indexed projectId)",
+  "event RoundFinalized(uint256 indexed roundId, uint256 totalWeight, uint256 distributed)"
 ];
 
 const CREDIT_ABI = [
@@ -221,6 +225,26 @@ document.addEventListener("DOMContentLoaded", () => {
     btnLoadMore.addEventListener("click", () => loadOnChainEvents(false));
   }
 
+  const btnVoterConnectCta = document.getElementById("btn-voter-connect-cta");
+  if (btnVoterConnectCta) {
+    btnVoterConnectCta.addEventListener("click", connectWallet);
+  }
+
+  const btnSampleReceipt = document.getElementById("btn-sample-receipt");
+  if (btnSampleReceipt) {
+    btnSampleReceipt.addEventListener("click", () => window.generateVisualReceiptSample());
+  }
+
+  const btnInspectReceipt = document.getElementById("btn-inspect-receipt");
+  if (btnInspectReceipt) {
+    btnInspectReceipt.addEventListener("click", () => window.verifyVisualReceiptFlow());
+  }
+
+  const btnCopyReceipt = document.getElementById("btn-copy-receipt-json");
+  if (btnCopyReceipt) {
+    btnCopyReceipt.addEventListener("click", () => window.copyReceiptJson());
+  }
+
   window.addEventListener("offline", updateOfflineIndicator);
   window.addEventListener("online", updateOfflineIndicator);
   updateOfflineIndicator();
@@ -318,15 +342,18 @@ async function setupWeb3Connection(account) {
   const btnConnect = document.getElementById("btn-connect");
   if (btnConnect) {
     btnConnect.innerText = `Connected: ${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
-    btnConnect.style.background = "var(--accent-green)";
-    btnConnect.style.boxShadow = "none";
+    btnConnect.classList.add("btn-connect-connected");
   }
 
-  const mockBadge = document.getElementById("mock-badge");
-  if (mockBadge) {
-    mockBadge.innerText = "LOCAL CONTRACTS CONNECTED - STATIC PANELS REMAIN DEMO DATA";
-    mockBadge.className = "status-badge recorded";
-    mockBadge.style.animation = "none";
+  const btnVoterConnectCta = document.getElementById("btn-voter-connect-cta");
+  if (btnVoterConnectCta) {
+    btnVoterConnectCta.classList.add("hidden");
+  }
+
+  const provenanceBadge = document.getElementById("provenance-badge");
+  if (provenanceBadge) {
+    provenanceBadge.textContent = "PROVENANCE: LOCAL CONTRACTS CONNECTED (STATIC PANELS REMAIN DEMO DATA)";
+    provenanceBadge.className = "badge-status-emerald";
   }
 
   setDashboardLocked(false);
@@ -347,13 +374,13 @@ function showConnectionWarning(message) {
   const btnConnect = document.getElementById("btn-connect");
   if (btnConnect) {
     btnConnect.innerText = `Connected: ${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+    btnConnect.classList.remove("btn-connect-connected");
   }
 
-  const mockBadge = document.getElementById("mock-badge");
-  if (mockBadge) {
-    mockBadge.innerText = "NOT AUDITED - VERIFY TEST NETWORK";
-    mockBadge.className = "badge-unverified";
-    mockBadge.style.animation = "";
+  const provenanceBadge = document.getElementById("provenance-badge");
+  if (provenanceBadge) {
+    provenanceBadge.textContent = "PROVENANCE: NOT AUDITED - VERIFY TEST NETWORK";
+    provenanceBadge.className = "badge-unverified-slate";
   }
 
   const voterStatus = document.getElementById("voter-status");
@@ -378,12 +405,13 @@ function setDashboardLocked(locked, warningMessage) {
   const warningBanner = document.getElementById("network-warning-banner");
   if (warningBanner) {
     if (locked) {
-      warningBanner.style.display = "block";
+      warningBanner.classList.remove("hidden");
       if (warningMessage) {
-        warningBanner.querySelector("span").innerText = `Network warning: ${warningMessage}`;
+        const span = warningBanner.querySelector("span");
+        if (span) span.textContent = `Network warning: ${warningMessage}`;
       }
     } else {
-      warningBanner.style.display = "none";
+      warningBanner.classList.add("hidden");
     }
   }
 
@@ -412,6 +440,7 @@ function setDashboardLocked(locked, warningMessage) {
 }
 
 async function fetchLiveState() {
+  setActionPose("fetch-live-state", ACTION_POSES.IN_FLIGHT, "Loading live local contract state...");
   try {
     // 1. Get active round ID
     activeRoundId = await pbContract.currentRound();
@@ -542,6 +571,11 @@ async function fetchLiveState() {
 
   } catch (e) {
     console.error("Error fetching live contract state:", e);
+    setActionPose(
+      "fetch-live-state",
+      ACTION_POSES.ERROR,
+      `Could not load live contract state: ${formatUserFacingError(e)}`
+    );
   }
 }
 
@@ -1050,14 +1084,19 @@ async function loadOnChainEvents(reset = false) {
       emptyLi.className = "receipt-item";
       const emptyMeta = document.createElement("span");
       emptyMeta.className = "receipt-meta";
-      emptyMeta.textContent = "No recent on-chain registrations found.";
-      emptyLi.appendChild(emptyMeta);
+      emptyMeta.textContent = "No recent on-chain registrations found for this block range.";
+      const refreshBtn = document.createElement("button");
+      refreshBtn.type = "button";
+      refreshBtn.className = "btn-vote";
+      refreshBtn.textContent = "Refresh Events";
+      refreshBtn.addEventListener("click", () => loadOnChainEvents(true));
+      emptyLi.append(emptyMeta, refreshBtn);
       eventListEl.appendChild(emptyLi);
     } else {
       for (const ev of displayEvents) {
         const roundId = ev.args[0];
         const voter = ev.args[1];
-        const isZK = ev.args[2];
+        const isRegisteredStatus = Boolean(ev.args[2]);
         const blockNum = ev.blockNumber;
         
         const li = document.createElement("li");
@@ -1068,12 +1107,12 @@ async function loadOnChainEvents(reset = false) {
         const nameSpan = document.createElement("span");
         nameSpan.className = "receipt-name";
         nameSpan.classList.add("receipt-name-onchain");
-        nameSpan.textContent = "Voter Registered";
+        nameSpan.textContent = isRegisteredStatus ? "Voter Registered" : "Voter Revoked";
         leftDiv.appendChild(nameSpan);
 
         const metaSpan = document.createElement("span");
         metaSpan.className = "receipt-meta";
-        metaSpan.textContent = ` - Round ${roundId} - ${isZK ? "ZK Mode" : "Sig Mode"}`;
+        metaSpan.textContent = ` - Round ${roundId} - ${isRegisteredStatus ? "Active" : "Revoked"}`;
         leftDiv.appendChild(metaSpan);
 
         li.appendChild(leftDiv);
@@ -1099,7 +1138,8 @@ async function loadOnChainEvents(reset = false) {
     }
   } catch (err) {
     console.error("Failed to load historical events:", err);
-    statusEl.innerText = "Error loading events: " + err.message;
+    statusEl.textContent = `Could not load events: ${formatUserFacingError(err)}`;
+    loadMoreBtn.style.display = "inline-block";
     loadMoreBtn.disabled = false;
   }
 };

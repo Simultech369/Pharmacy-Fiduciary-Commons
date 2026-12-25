@@ -112,8 +112,8 @@ This repository includes an off-chain Council Engine lane for local formal check
 
 | Surface | What it checks | Boundary |
 |---------|----------------|----------|
-| `tools/council/pbm_fraud_formal_invariants.py` | MME hard-stop bounds, refill-too-soon timing, HHI concentration bounds, and Benford anomaly scoping | Local Python/Z3/schema proofs over project model logic only |
-| `tools/council/formal_theorem_prover_engine.py` | Z3 rebate arithmetic helper plus generated Lean/Dafny-shaped scaffolds | Z3 evidence only where the solver is invoked; Lean/Dafny scaffolds are unverified unless checker execution is captured |
+| `tools/council/experimental/pbm_fraud_formal_invariants.py` | MME hard-stop bounds, refill-too-soon timing, HHI concentration bounds, and Benford anomaly scoping | Local Python/Z3/schema proofs over project model logic only |
+| `tools/council/experimental/formal_theorem_prover_engine.py` | Z3 rebate arithmetic helper plus generated Lean/Dafny-shaped scaffolds | Z3 evidence only where the solver is invoked; Lean/Dafny scaffolds are unverified unless checker execution is captured |
 | `test/PBMFraudFormalInvariants.test.js` | Hardhat bridge into the Python formal-invariant suite | Local/CI evidence; not a mainnet safety certificate |
 
 Generate Merkle roots and proofs:

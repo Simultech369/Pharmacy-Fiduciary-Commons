@@ -124,15 +124,14 @@ If the contract's actual token balance falls below the required accounting balan
    \[\text{Required Accounting Balance} = \text{totalUnclaimedShares} + \text{recycledMatchingPool} + \text{activeRoundMatchingPool}\]
 
 ### Step 2: Operational Action (Top-Up / Pause / Notify)
-1. **Top-Up**: Send the required amount of matching ERC-20 tokens directly to the contract address to cover outstanding claims:
-   ```solidity
-   IERC20(tokenAddress).transfer(pbAddress, deficitAmount);
-   ```
+1. **Top-Up**:
+   - **Treasury accrued pull (`D-02`)**: Flush accrued patient shares from `PBMRebateTreasury` via `withdrawPatientFund()` when `patientFund` is the budgeting contract or intermediate Safe.
+   - **Participatory Budgeting solvency top-up (`D-07`, Prototype v1 — open for community research `DEC-003`)**: Inspect deficits with `previewFinalizeDetailed(roundId)` and replenish liquidity via `topUpSolvency(amount, roundId)` (default `fundSubordinated = false`, keeping 3rd-party/donor top-ups patient-bound) or `topUpSolvency(amount, roundId, true)` for authorized council replenishment, or transfer matching tokens directly to the contract address.
 2. **Pause**: If funding cannot be secured immediately and claims are failing, the Guardian must call `pause()` to halt further claims:
    ```solidity
    PatientFundParticipatoryBudgeting.pause();
    ```
-3. **Notify**: Post an alert warning users on the dashboard. Ensure that the dashboard and documentation make it clear that finalized shares are accounting commitments rather than physical liquidity guarantees. No partial-payment queue or automated liquidity backstop exists or is implied.
+3. **Notify**: Post an alert warning users on the dashboard. Ensure that the dashboard and documentation make it clear that finalized shares are accounting commitments backed by actual contract liquidity (Prototype v1 partial-pull and senior-round ordering mechanics remain subject to community research under `DEC-003`).
 
 ---
 
@@ -227,3 +226,33 @@ Required environment variables: `TOKEN`, `PATIENT_FUND` (`immutable` after deplo
 - **Payout token**: Cannot be swept under any role.
 - **Stray ERC-20 tokens (`sweep`)**: Any ERC-20 other than the configured payout token sent to the contract can be swept exclusively to the immutable `patientFund` address.
 - **Forced ETH (`sweepETH` / `_environmentalFund`)**: Direct ETH transfers revert in `receive()` and `fallback()`. If ETH is forced into the contract via coinbase or `SELFDESTRUCT`, `EXECUTOR_ROLE` (`TimelockController`) can call `sweepETH()` to clear the ETH balance to `environmentalFund` (an executor-rotatable sink isolated from ERC-20 treasury accounting).
+
+---
+
+## 10. Rollback & Incident Containment Runbooks (P3.4)
+
+Because `PBMRebateTreasury` and `PatientFundParticipatoryBudgeting` are **non-upgradeable** custody contracts (`COMMONS_CONSTITUTION.md`), rollback means deterministic containment, epoch closure/recall, or fresh re-deployment rather than proxy mutation.
+
+### 10.1 Bad Merkle Root — Unconfirmed Proposal
+1. **Do NOT call `confirmRoot(epoch)`**: `ROOT_CONFIRMER_ROLE` withholds confirmation after detecting leaf, cap, or sum mismatches via `tools/merkle/allocations.js`.
+2. **Wait for expiry (`ROOT_PROPOSAL_EXPIRY = 7 days`)**: Once expired, any operator can call `clearExpiredProposal(epoch)` on `PBMRebateTreasury`, or `COUNCIL_ROLE` can submit a corrected `proposeRoot(newRoot, newTotal)`.
+3. **Verify**: Confirm `getPendingRoot(epoch)` reflects the cleared or corrected proposal and `solvencyCheck()` returns `(true, 0)`.
+
+### 10.2 Bad Merkle Root — Already Confirmed On-Chain
+1. **Immediate Containment**: `GUARDIAN_ROLE` calls `pause()` immediately (or forces inclusion via L1 `OptimismPortal.depositTransaction` per `docs/ops/OP_MAINNET_L1_ESCAPE_HATCH.md`), halting new `claim`, `claimWithAuthorization`, `flagClaim`, and `resolveClaim` calls.
+2. **Impact Audit**: Snapshot all `Claimed`, `PartialSettlementRecorded`, and `ClaimFlagged` logs for the affected epoch and verify `solvencyCheck()` returns `(true, 0)`.
+3. **Unclaimed Escrow Recovery**:
+   - Unclaimed escrow remains ring-fenced in `epochEscrow[epoch]`. After `MIN_EPOCH_DURATION` (`3 days`), `COUNCIL_ROLE` closes the epoch via `finalizeEpoch()` (or `finalizeStaleEpochForRecall()` if below `minimumEpochVolume`).
+   - After the 30-day recall delay, `COUNCIL_ROLE` invokes `recallUnclaimed(epoch)` (callable even while paused) to route unspent escrow safely to the immutable `patientFund`.
+4. **Underpaid / Omitted Pharmacies**: Remediate verified omissions via `exclusionRemediationReserve` (`flagExclusion` → `approveExclusionClaim` → `resolveClaim`) or publish a corrected allocation in the next epoch after `unpause()`.
+
+### 10.3 Bad Contract Deployment (Wrong Args, Unrenounced Admin, or Wrong Library Link)
+1. **Abort Before Funding**: Never call `depositRebate` or transfer tokens into a misconfigured deployment. Run `npm run audit:deployment` immediately after `scripts/deploy-timelock-and-treasury.js`.
+2. **Verify Required Artifacts**: Confirm exact role separation (`COUNCIL_ROLE`, `ROOT_CONFIRMER_ROLE`, `EXECUTOR_ROLE` = `TimelockController`, `GUARDIAN_ROLE`), `Final external admin retained: false` (`RENOUNCE_TIMELOCK_ADMIN=true`), immutable `TreasuryDisputeLib` link embedding, and `TreasuryVerifier` binding.
+3. **Re-Deploy Cleanly**: Discard the misconfigured addresses, record them as superseded in release notes, re-run `scripts/deploy-timelock-and-treasury.js`, verify on Etherscan with `DISPUTE_LIB_ADDRESS` and `VERIFIER_ADDRESS`, and re-run `npm run audit:deployment`.
+
+### 10.4 Post-Pause Recovery Checklist
+Before `COUNCIL_ROLE` calls `unpause()`:
+- [ ] Root cause documented and fix/containment verified in regression tests.
+- [ ] `solvencyCheck()` returns `(true, 0)` on `PBMRebateTreasury` and `previewFinalizeDetailed` / `currentSolvencyShortfall()` reconciled on `PatientFundParticipatoryBudgeting`.
+- [ ] Public dashboard status alert updated with exact epoch/round status.

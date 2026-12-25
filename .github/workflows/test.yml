@@ -32,7 +32,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python formal, council & static analyzers
-        run: python -m pip install --upgrade pip z3-solver slither-analyzer pydantic requests PyNaCl
+        run: python -m pip install --upgrade pip pytest z3-solver slither-analyzer pydantic requests PyNaCl
 
       - name: Install Node dependencies
         run: npm ci
@@ -50,6 +50,8 @@ jobs:
         run: |
           PYTHONPATH=tools/council:tools/council/experimental python -m unittest discover -s tools/council/tests -p "test_pbm_rebate_formal_invariants.py"
           PYTHONPATH=tools/council:tools/council/experimental python -m unittest discover -s tools/council/tests -p "test_pbm_fraud_formal_invariants.py"
+          python -B tools/council/anti_wrapper_audit.py --target-dir tools/council --baseline-file tools/council/ANTI_WRAPPER_BASELINE.json --fail-on-regression
+          PYTHONPATH=tools/council:tools/council/experimental python -m pytest -p no:cacheprovider -q tools/council/tests/test_ci_and_secret_hygiene.py tools/council/tests/test_dizzy_approval_contract.py
           npm run test:formal
 
       - name: Run Solhint, fail-closed Slither gate & EIP-170 bytecode size check
