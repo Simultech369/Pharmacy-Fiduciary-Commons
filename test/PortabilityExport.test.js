@@ -431,4 +431,147 @@ describe("Portability Export Tool", function () {
     expect(combinedLogs).to.not.contain("RPC provenance verification passed");
     expect(combinedLogs).to.not.contain("OFFLINE STRUCTURE CHECK PASSED");
   });
+
+  it("reconciles Ring-1 allowPartial claims, carried settlement, exclusion disputes, and pinned solvencySnapshot", async function () {
+    const grossEp0 = toWei("100");
+    const grossEp1 = toWei("60");
+    const exclusionAmt = toWei("40");
+    const bondAmt = toWei("5");
+
+    // 1. Seed treasury + configure anti-spam bond + fund exclusion remediation reserve
+    await token.mint(council.address, toWei("2000"));
+    await token.connect(council).approve(await treasury.getAddress(), toWei("2000"));
+    await treasury.connect(council).depositRebate(toWei("1500"), "Q1 Ring-1 deposit");
+    await treasury.connect(council).fundExclusionRemediation(toWei("200"));
+    await treasury.connect(council).configureAntiSpam(0n, bondAmt, false, ethers.ZeroAddress, false);
+
+    // 2. Epoch 0 root with 100 ether leaf, then tighten daily cap to 60 ether so allowPartial=true carries 40 ether
+    const leaf0 = merkleLeaf(pharmacy.address, grossEp0, grossEp0);
+    await treasury.connect(council).proposeRoot(leaf0, grossEp0);
+    await treasury.connect(council2).confirmRoot(0);
+
+    const capData = treasury.interface.encodeFunctionData("updateDailyCap", [toWei("60")]);
+    const salt = ethers.id("portability-cap-tighten");
+    await timelock.connect(council).schedule(await treasury.getAddress(), 0, capData, ethers.ZeroHash, salt, 1);
+    await ethers.provider.send("evm_increaseTime", [2]);
+    await ethers.provider.send("evm_mine", []);
+    await timelock.execute(await treasury.getAddress(), 0, capData, ethers.ZeroHash, salt);
+
+    const blk = await ethers.provider.getBlock("latest");
+    await treasury.connect(pharmacy).claimWithAuthorization(
+      {
+        claimant: pharmacy.address,
+        recipient: pharmacy.address,
+        amount: grossEp0,
+        eligibleCap: grossEp0,
+        deadline: BigInt(blk.timestamp) + 3600n,
+        allowPartial: true
+      },
+      [],
+      "0x"
+    );
+
+    // 3. Advance to Epoch 1: raise daily cap back, settle carried 40 ether, publish Epoch 1 root, and claim full 60 ether
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60 + 1]);
+    await ethers.provider.send("evm_mine", []);
+    await treasury.connect(council).finalizeEpoch();
+
+    const raiseData = treasury.interface.encodeFunctionData("updateDailyCap", [toWei("500")]);
+    const salt2 = ethers.id("portability-cap-raise");
+    await timelock.connect(council).schedule(await treasury.getAddress(), 0, raiseData, ethers.ZeroHash, salt2, 1);
+    await ethers.provider.send("evm_increaseTime", [2]);
+    await ethers.provider.send("evm_mine", []);
+    await timelock.execute(await treasury.getAddress(), 0, raiseData, ethers.ZeroHash, salt2);
+
+    await treasury.connect(pharmacy).claimCarried(pharmacy.address, false);
+
+    const leaf1 = merkleLeaf(pharmacy.address, grossEp1, grossEp1);
+    await treasury.connect(council).proposeRoot(leaf1, grossEp1);
+    await treasury.connect(council2).confirmRoot(1);
+    await treasury.connect(pharmacy).claim(grossEp1, grossEp1, []);
+
+    // 4. Advance to Epoch 2: publish root for another address so pharmacy can flag & resolve an exclusion dispute with bond
+    await ethers.provider.send("evm_increaseTime", [3 * 24 * 60 * 60 + 1]);
+    await ethers.provider.send("evm_mine", []);
+    await treasury.connect(council).finalizeEpoch();
+
+    const otherLeaf = merkleLeaf(environmentalFund.address, toWei("50"), toWei("50"));
+    await treasury.connect(council).proposeRoot(otherLeaf, toWei("50"));
+    await treasury.connect(council2).confirmRoot(2);
+
+    await token.mint(pharmacy.address, bondAmt);
+    await token.connect(pharmacy).approve(await treasury.getAddress(), bondAmt);
+    await treasury.connect(pharmacy).flagExclusion(2, exclusionAmt, ethers.id("excl-ev-ep2"));
+    await treasury.connect(council2).approveExclusionClaim(2, pharmacy.address);
+    await treasury.connect(council).resolveClaim(2, pharmacy.address, 0, ethers.id("excl-res-ep2"));
+
+    // 5. Write two epoch Merkle allocation files and run multi-epoch portability export
+    const merklePath0 = path.resolve(process.cwd(), "test-merkle-ep0.json");
+    const merklePath1 = path.resolve(process.cwd(), "test-merkle-ep1.json");
+    const outputPath = path.resolve(process.cwd(), "test-export-ring1.json");
+    fs.writeFileSync(
+      merklePath0,
+      JSON.stringify({ root: leaf0, totalAmount: grossEp0.toString(), entries: [{ index: 0, pharmacy: pharmacy.address, grossAmount: grossEp0.toString(), eligibleCap: grossEp0.toString(), proof: [] }] }, null, 2),
+      "utf8"
+    );
+    fs.writeFileSync(
+      merklePath1,
+      JSON.stringify({ root: leaf1, totalAmount: grossEp1.toString(), entries: [{ index: 0, pharmacy: pharmacy.address, grossAmount: grossEp1.toString(), eligibleCap: grossEp1.toString(), proof: [] }] }, null, 2),
+      "utf8"
+    );
+
+    try {
+      await main({
+        exporter: pharmacy.address,
+        provider: ethers.provider,
+        pb: await pb.getAddress(),
+        treasury: await treasury.getAddress(),
+        merkleFiles: [merklePath0, merklePath1],
+        out: outputPath
+      });
+    } finally {
+      fs.rmSync(merklePath0, { force: true });
+      fs.rmSync(merklePath1, { force: true });
+    }
+
+    const payload = JSON.parse(fs.readFileSync(outputPath, "utf8"));
+    fs.rmSync(outputPath, { force: true });
+
+    expect(payload.claims).to.have.lengthOf(2);
+    expect(payload.claims[0].status).to.equal("partial");
+    expect(payload.claims[1].status).to.equal("resolved");
+    expect(payload.merkle_proofs).to.have.lengthOf(2);
+
+    const receiptTypes = payload.receipts.map((r) => r.details.type);
+    expect(receiptTypes).to.include("Claimed");
+    expect(receiptTypes).to.include("PartialSettlementRecorded");
+    expect(receiptTypes).to.include("CarriedSettlementPaid");
+    expect(receiptTypes).to.include("ExclusionClaimFlagged");
+    expect(receiptTypes).to.include("ClaimResolved");
+
+    expect(payload.solvencySnapshot).to.be.an("object");
+    expect(payload.solvencySnapshot.treasury.isSolvent).to.equal(true);
+    expect(payload.solvencySnapshot.treasury.solvencyDelta).to.equal("0");
+    expect(BigInt(payload.solvencySnapshot.treasury.accruedPatientFund)).to.equal(toWei("20")); // 10% of (60+40+60+40)
+
+    const offline = verifyPayload(payload);
+    expect(offline.ok, offline.errors.join(" | ")).to.equal(true);
+
+    const onChain = await verifyPayloadOnChain(payload, { provider: ethers.provider });
+    expect(onChain.ok, onChain.errors.join(" | ")).to.equal(true);
+
+    // Negative tamper test 1: tamper carriedGross -> fails offline & on-chain
+    const badCarry = structuredClone(payload);
+    const partialClaimReceipt = badCarry.receipts.find((r) => r.details.type === "Claimed" && r.details.carriedGross);
+    partialClaimReceipt.details.carriedGross = toWei("39").toString();
+    expect(verifyPayload(badCarry).ok).to.equal(false);
+    expect((await verifyPayloadOnChain(badCarry, { provider: ethers.provider })).ok).to.equal(false);
+
+    // Negative tamper test 2: tamper solvencySnapshot -> fails on-chain
+    const badSnap = structuredClone(payload);
+    badSnap.solvencySnapshot.treasury.accruedPatientFund = toWei("19").toString();
+    const badSnapRes = await verifyPayloadOnChain(badSnap, { provider: ethers.provider });
+    expect(badSnapRes.ok).to.equal(false);
+    expect(badSnapRes.errors.join(" | ")).to.contain("solvencySnapshot");
+  });
 });

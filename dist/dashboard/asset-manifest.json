@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-25T13:49:11.702Z",
+  "generatedAt": "2026-12-26T13:23:12.480Z",
   "source": "dashboard",
   "warning": "Static dashboard build only. Do not publish without running check:frontend.",
   "files": [
@@ -55,8 +55,8 @@
     },
     {
       "path": "PORTABILITY.md",
-      "bytes": 4401,
-      "sha256": "01bc3ade6d21fa8c3cc7ec78b690f71cf56dd195d5e70ca3b83e98e07438d5bd"
+      "bytes": 7168,
+      "sha256": "5d1c561dbad14517954e8a0fa7f7ed3b19d8b51f59dd53c0706579f02a38eaa8"
     },
     {
       "path": "GOVERNANCE.md",

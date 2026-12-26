@@ -134,12 +134,18 @@ function verifyPayload(payload, options = {}) {
   }
 
   const receiptsByHash = new Map();
+  const claimedReceiptsByHash = new Map();
   for (const receipt of payload.receipts) {
     if (!receipt.hash || !ethers.isHexString(receipt.hash, 32)) {
       fail(errors, `Receipt has invalid hash: ${receipt.hash}`);
       continue;
     }
-    receiptsByHash.set(receipt.hash.toLowerCase(), receipt);
+    const key = receipt.hash.toLowerCase();
+    if (!receiptsByHash.has(key)) receiptsByHash.set(key, []);
+    receiptsByHash.get(key).push(receipt);
+    if (receipt.details?.type === "Claimed") {
+      claimedReceiptsByHash.set(key, receipt);
+    }
   }
 
   if (payload.claims.length > 0 || payload.votes.length > 0 || payload.receipts.length > 0) {
@@ -148,7 +154,9 @@ function verifyPayload(payload, options = {}) {
 
   for (const claim of payload.claims) {
     const demoFields = claim.syntheticDemoFields || claim;
-    const receipt = receiptsByHash.get(String(claim.transactionHash || "").toLowerCase());
+    const hashKey = String(claim.transactionHash || "").toLowerCase();
+    const hashReceipts = receiptsByHash.get(hashKey) || [];
+    const receipt = claimedReceiptsByHash.get(hashKey) || hashReceipts[0];
     let pharmacy;
     try {
       pharmacy = ethers.getAddress(claim.pharmacyAddress);
@@ -196,7 +204,7 @@ function verifyPayload(payload, options = {}) {
   }
 
   for (const claim of payload.claims) {
-    const receipt = receiptsByHash.get(String(claim.transactionHash || "").toLowerCase());
+    const receipt = claimedReceiptsByHash.get(String(claim.transactionHash || "").toLowerCase());
     if (!receipt || receipt.details?.type !== "Claimed") continue;
     const matchingProofs = payload.merkle_proofs.filter((proof) => {
       try {
@@ -216,8 +224,32 @@ function verifyPayload(payload, options = {}) {
       continue;
     }
     const proof = matchingProofs[0];
-    if (String(proof.grossAmount) !== String(receipt.details.grossAmount)) {
+    if (receipt.details.carriedGross !== undefined) {
+      try {
+        const paidGross = BigInt(receipt.details.grossAmount);
+        const carriedGross = BigInt(receipt.details.carriedGross);
+        if (carriedGross <= 0n || paidGross + carriedGross !== BigInt(proof.grossAmount)) {
+          fail(errors, `Claim ${claim.claimId || "(unknown)"} partial grossAmount + carriedGross does not match proof grossAmount.`);
+        }
+      } catch {
+        fail(errors, `Claim ${claim.claimId || "(unknown)"} has malformed partial settlement amounts.`);
+      }
+    } else if (String(proof.grossAmount) !== String(receipt.details.grossAmount)) {
       fail(errors, `Claim ${claim.claimId || "(unknown)"} proof grossAmount does not match receipt details.`);
+    }
+  }
+
+  if (payload.solvencySnapshot !== undefined) {
+    const snap = payload.solvencySnapshot;
+    if (
+      !snap ||
+      typeof snap !== "object" ||
+      !Number.isInteger(snap.snapshotBlockNumber) ||
+      snap.snapshotBlockNumber < 0 ||
+      !snap.treasury ||
+      !snap.participatoryBudgeting
+    ) {
+      fail(errors, "solvencySnapshot is malformed.");
     }
   }
 
@@ -243,12 +275,38 @@ function verifyPayload(payload, options = {}) {
   return { ok: errors.length === 0, errors, warnings };
 }
 
+const TREASURY_EVENT_TYPES = new Set([
+  "Claimed",
+  "PartialSettlementRecorded",
+  "CarriedSettlementPaid",
+  "ClaimFlagged",
+  "ExclusionClaimFlagged",
+  "ClaimResolved",
+  "ClaimDisputeRetracted"
+]);
+
 const TREASURY_ABI = [
   "event Claimed(uint256 indexed epoch, address indexed pharmacy, uint256 grossAmount, uint256 netToPharmacy, uint256 patientShare)",
-  "function epochMerkleRoot(uint256 epoch) view returns (bytes32)"
+  "event PartialSettlementRecorded(uint256 indexed epoch, address indexed pharmacy, uint256 paidGross, uint256 carriedGross, bool isExclusion)",
+  "event CarriedSettlementPaid(uint256 indexed epoch, address indexed pharmacy, address indexed recipient, uint256 paidGross, uint256 remainingCarry, bool isExclusion)",
+  "event ClaimFlagged(uint256 indexed epoch, address indexed pharmacy, uint256 amount, bytes32 indexed evidenceHash)",
+  "event ExclusionClaimFlagged(uint256 indexed epoch, address indexed pharmacy, uint256 amount, bytes32 indexed evidenceHash)",
+  "event ClaimResolved(uint256 indexed epoch, address indexed pharmacy, uint256 amount, uint8 resolution, bool isExclusion, bytes32 indexed evidenceHash)",
+  "event ClaimDisputeRetracted(uint256 indexed epoch, address indexed pharmacy, uint256 amount, bool isExclusion, bool epochWasRecalled)",
+  "function epochMerkleRoot(uint256 epoch) view returns (bytes32)",
+  "function accruedPatientFund() view returns (uint256)",
+  "function solvencyCheck() view returns (bool isSolvent, uint256 delta, uint256 expectedBalance, uint256 actualBalance)",
+  "function ring1State(address account) view returns (uint256 minDeposit, uint256 exclusionBond, bool requireCredential, uint256 totalBonds, uint256 totalCarried, uint256 carriedRoot, uint256 carriedExclusion, bool appealOpen, bool trustedIssuer)"
 ];
 const PB_ABI = [
-  "event VoteCast(uint256 indexed roundId, uint256 indexed projectId, address indexed voter)"
+  "event VoteCast(uint256 indexed roundId, uint256 indexed projectId, address indexed voter)",
+  "function subordinatedCouncilRefund() view returns (uint256)",
+  "function claimableSubordinatedRefund() view returns (uint256)",
+  "function currentSolvencyShortfall() view returns (uint256)",
+  "function totalDebt() view returns (uint256)",
+  "function requiredSolvencyBalance() view returns (uint256)",
+  "function totalUnclaimedShares() view returns (uint256)",
+  "function recycledMatchingPool() view returns (uint256)"
 ];
 
 async function verifyPayloadOnChain(payload, options = {}) {
@@ -276,6 +334,8 @@ async function verifyPayloadOnChain(payload, options = {}) {
   const treasuryInterface = new ethers.Interface(TREASURY_ABI);
   const pbInterface = new ethers.Interface(PB_ABI);
   const treasury = new ethers.Contract(treasuryAddress, TREASURY_ABI, provider);
+  const pb = new ethers.Contract(pbAddress, PB_ABI, provider);
+  const exporter = ethers.getAddress(payload.exporter);
 
   for (const exportedReceipt of payload.receipts) {
     const receipt = await provider.getTransactionReceipt(exportedReceipt.hash);
@@ -291,7 +351,7 @@ async function verifyPayloadOnChain(payload, options = {}) {
       fail(errors, `Transaction ${exportedReceipt.hash} lacks ${confirmations} confirmations.`);
     }
 
-    const expectedAddress = exportedReceipt.details?.type === "Claimed" ? treasuryAddress : pbAddress;
+    const expectedAddress = TREASURY_EVENT_TYPES.has(exportedReceipt.details?.type) ? treasuryAddress : pbAddress;
     if (ethers.getAddress(exportedReceipt.contractAddress) !== expectedAddress) {
       fail(errors, `Transaction ${exportedReceipt.hash} has the wrong exported contract address.`);
       continue;
@@ -321,6 +381,23 @@ async function verifyPayloadOnChain(payload, options = {}) {
         ) {
           fail(errors, `Transaction ${exportedReceipt.hash} claim amounts do not match the on-chain event.`);
         }
+        if (exportedReceipt.details.carriedGross !== undefined) {
+          const partialLog = receipt.logs
+            .filter((item) => ethers.getAddress(item.address) === treasuryAddress)
+            .map((item) => {
+              try { return treasuryInterface.parseLog(item); } catch { return null; }
+            })
+            .find((p) => p && p.name === "PartialSettlementRecorded" && !p.args.isExclusion);
+          if (
+            !partialLog ||
+            Number(partialLog.args.epoch) !== Number(parsed.args.epoch) ||
+            ethers.getAddress(partialLog.args.pharmacy) !== ethers.getAddress(parsed.args.pharmacy) ||
+            String(partialLog.args.paidGross) !== String(exportedReceipt.details.grossAmount) ||
+            String(partialLog.args.carriedGross) !== String(exportedReceipt.details.carriedGross)
+          ) {
+            fail(errors, `Transaction ${exportedReceipt.hash} partial carriedGross does not match on-chain PartialSettlementRecorded log.`);
+          }
+        }
         const matchingProofs = payload.merkle_proofs.filter((item) => {
           try {
             return (
@@ -340,8 +417,59 @@ async function verifyPayloadOnChain(payload, options = {}) {
             fail(errors, `Epoch ${parsed.args.epoch} Merkle root does not match the confirmed on-chain root.`);
           }
         }
+      } else if (parsed.name === "PartialSettlementRecorded") {
+        if (
+          ethers.getAddress(parsed.args.pharmacy) !== exporter ||
+          Number(parsed.args.epoch) !== Number(exportedReceipt.details.epoch) ||
+          String(parsed.args.paidGross) !== String(exportedReceipt.details.paidGross) ||
+          String(parsed.args.carriedGross) !== String(exportedReceipt.details.carriedGross) ||
+          Boolean(parsed.args.isExclusion) !== Boolean(exportedReceipt.details.isExclusion)
+        ) {
+          fail(errors, `Transaction ${exportedReceipt.hash} PartialSettlementRecorded fields do not match on-chain event.`);
+        }
+      } else if (parsed.name === "CarriedSettlementPaid") {
+        if (
+          ethers.getAddress(parsed.args.pharmacy) !== exporter ||
+          Number(parsed.args.epoch) !== Number(exportedReceipt.details.epoch) ||
+          ethers.getAddress(parsed.args.recipient) !== ethers.getAddress(exportedReceipt.details.recipient) ||
+          String(parsed.args.paidGross) !== String(exportedReceipt.details.paidGross) ||
+          String(parsed.args.remainingCarry) !== String(exportedReceipt.details.remainingCarry) ||
+          Boolean(parsed.args.isExclusion) !== Boolean(exportedReceipt.details.isExclusion)
+        ) {
+          fail(errors, `Transaction ${exportedReceipt.hash} CarriedSettlementPaid fields do not match on-chain event.`);
+        }
+      } else if (parsed.name === "ClaimFlagged" || parsed.name === "ExclusionClaimFlagged") {
+        if (
+          ethers.getAddress(parsed.args.pharmacy) !== exporter ||
+          Number(parsed.args.epoch) !== Number(exportedReceipt.details.epoch) ||
+          String(parsed.args.amount) !== String(exportedReceipt.details.amount) ||
+          String(parsed.args.evidenceHash).toLowerCase() !== String(exportedReceipt.details.evidenceHash).toLowerCase()
+        ) {
+          fail(errors, `Transaction ${exportedReceipt.hash} ${parsed.name} fields do not match on-chain event.`);
+        }
+      } else if (parsed.name === "ClaimResolved") {
+        if (
+          ethers.getAddress(parsed.args.pharmacy) !== exporter ||
+          Number(parsed.args.epoch) !== Number(exportedReceipt.details.epoch) ||
+          String(parsed.args.amount) !== String(exportedReceipt.details.amount) ||
+          Number(parsed.args.resolution) !== Number(exportedReceipt.details.resolution) ||
+          Boolean(parsed.args.isExclusion) !== Boolean(exportedReceipt.details.isExclusion) ||
+          String(parsed.args.evidenceHash).toLowerCase() !== String(exportedReceipt.details.evidenceHash).toLowerCase()
+        ) {
+          fail(errors, `Transaction ${exportedReceipt.hash} ClaimResolved fields do not match on-chain event.`);
+        }
+      } else if (parsed.name === "ClaimDisputeRetracted") {
+        if (
+          ethers.getAddress(parsed.args.pharmacy) !== exporter ||
+          Number(parsed.args.epoch) !== Number(exportedReceipt.details.epoch) ||
+          String(parsed.args.amount) !== String(exportedReceipt.details.amount) ||
+          Boolean(parsed.args.isExclusion) !== Boolean(exportedReceipt.details.isExclusion) ||
+          Boolean(parsed.args.epochWasRecalled) !== Boolean(exportedReceipt.details.epochWasRecalled)
+        ) {
+          fail(errors, `Transaction ${exportedReceipt.hash} ClaimDisputeRetracted fields do not match on-chain event.`);
+        }
       } else if (parsed.name === "VoteCast") {
-        if (ethers.getAddress(parsed.args.voter) !== ethers.getAddress(payload.exporter)) {
+        if (ethers.getAddress(parsed.args.voter) !== exporter) {
           fail(errors, `Transaction ${exportedReceipt.hash} voter does not match exporter.`);
         }
         if (
@@ -353,6 +481,65 @@ async function verifyPayloadOnChain(payload, options = {}) {
       }
     } catch (err) {
       fail(errors, `Transaction ${exportedReceipt.hash} event could not be decoded: ${err.message}`);
+    }
+  }
+
+  if (payload.solvencySnapshot) {
+    const snap = payload.solvencySnapshot;
+    const blockTag = BigInt(snap.snapshotBlockNumber);
+    try {
+      const overrides = { blockTag };
+      const [
+        accruedPatientFund,
+        solvencyCheck,
+        ring1,
+        subordinatedCouncilRefund,
+        claimableSubordinatedRefund,
+        currentSolvencyShortfall,
+        totalDebt,
+        requiredSolvencyBalance,
+        totalUnclaimedShares,
+        recycledMatchingPool
+      ] = await Promise.all([
+        treasury.accruedPatientFund(overrides),
+        treasury.solvencyCheck(overrides),
+        treasury.ring1State(exporter, overrides),
+        pb.subordinatedCouncilRefund(overrides),
+        pb.claimableSubordinatedRefund(overrides),
+        pb.currentSolvencyShortfall(overrides),
+        pb.totalDebt(overrides),
+        pb.requiredSolvencyBalance(overrides),
+        pb.totalUnclaimedShares(overrides),
+        pb.recycledMatchingPool(overrides)
+      ]);
+
+      const t = snap.treasury;
+      if (
+        String(accruedPatientFund) !== String(t.accruedPatientFund) ||
+        String(ring1.totalBonds) !== String(t.totalBonds) ||
+        String(ring1.totalCarried) !== String(t.totalCarried) ||
+        String(ring1.carriedRoot) !== String(t.carriedRoot) ||
+        String(ring1.carriedExclusion) !== String(t.carriedExclusion) ||
+        Boolean(solvencyCheck.isSolvent) !== Boolean(t.isSolvent) ||
+        String(solvencyCheck.delta) !== String(t.solvencyDelta)
+      ) {
+        fail(errors, `Treasury solvencySnapshot at block ${snap.snapshotBlockNumber} does not match on-chain state.`);
+      }
+
+      const p = snap.participatoryBudgeting;
+      if (
+        String(subordinatedCouncilRefund) !== String(p.subordinatedCouncilRefund) ||
+        String(claimableSubordinatedRefund) !== String(p.claimableSubordinatedRefund) ||
+        String(currentSolvencyShortfall) !== String(p.currentSolvencyShortfall) ||
+        String(totalDebt) !== String(p.totalDebt) ||
+        String(requiredSolvencyBalance) !== String(p.requiredSolvencyBalance) ||
+        String(totalUnclaimedShares) !== String(p.totalUnclaimedShares) ||
+        String(recycledMatchingPool) !== String(p.recycledMatchingPool)
+      ) {
+        fail(errors, `ParticipatoryBudgeting solvencySnapshot at block ${snap.snapshotBlockNumber} does not match on-chain state.`);
+      }
+    } catch (err) {
+      fail(errors, `Failed to reconcile solvencySnapshot at block ${snap.snapshotBlockNumber}: ${err.message}`);
     }
   }
 
