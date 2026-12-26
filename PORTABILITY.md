@@ -6,13 +6,13 @@ Data portability specifications and export schemas for the Pharmacy Fiduciary Co
 ## 1. Overview
 To prevent lock-in and support participant exit rights, any pharmacy, patient, or advocate participating in the commons must be able to export their full ledger records in a structured, machine-readable format.
 
-The primary export format is JSON. Exports include chain, contract, block, transaction, event-log, and Merkle-root provenance. Offline verification checks structure and Merkle mathematics; authoritative provenance verification requires `scripts/verify-export.js --rpc <url>` against the intended chain.
+The primary export format is JSON. Exports include chain, contract, block, transaction, event-log, Merkle-root, and pinned-block solvency provenance. Multi-epoch exports accept comma-separated Merkle allocation files via `--merkle <epoch1.json,epoch2.json>` and match each file to its on-chain `epochMerkleRoot(epoch)`. Offline verification checks structure and Merkle mathematics; authoritative provenance verification requires `scripts/verify-export.js --rpc <url>` against the intended chain.
 
 ---
 
 ## 2. Machine-Readable Export Schema (JSON)
 
-An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `votes`, and `receipts`.
+An export payload contains four required top-level arrays (`claims`, `merkle_proofs`, `votes`, and `receipts`), chain provenance (`chain`), and an optional pinned-block `solvencySnapshot` captured at `--to-block`.
 
 ```json
 {
@@ -41,6 +41,47 @@ An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `vo
       "type": "string",
       "format": "date-time"
     },
+    "chain": {
+      "type": "object",
+      "properties": {
+        "chainId": { "type": "string" },
+        "treasuryAddress": { "type": "string" },
+        "participatoryBudgetingAddress": { "type": "string" }
+      },
+      "required": ["chainId", "treasuryAddress", "participatoryBudgetingAddress"]
+    },
+    "solvencySnapshot": {
+      "type": "object",
+      "description": "Optional pinned-block Ring-1 Treasury and Participatory Budgeting solvency snapshot captured at --to-block and reconciled by verify-export.js --rpc.",
+      "properties": {
+        "snapshotBlockNumber": { "type": "integer" },
+        "treasury": {
+          "type": "object",
+          "properties": {
+            "accruedPatientFund": { "type": "string" },
+            "totalBonds": { "type": "string" },
+            "totalCarried": { "type": "string" },
+            "carriedRoot": { "type": "string" },
+            "carriedExclusion": { "type": "string" },
+            "isSolvent": { "type": "boolean" },
+            "solvencyDelta": { "type": "string" }
+          }
+        },
+        "participatoryBudgeting": {
+          "type": "object",
+          "properties": {
+            "subordinatedCouncilRefund": { "type": "string" },
+            "claimableSubordinatedRefund": { "type": "string" },
+            "currentSolvencyShortfall": { "type": "string" },
+            "totalDebt": { "type": "string" },
+            "requiredSolvencyBalance": { "type": "string" },
+            "totalUnclaimedShares": { "type": "string" },
+            "recycledMatchingPool": { "type": "string" }
+          }
+        }
+      },
+      "required": ["snapshotBlockNumber", "treasury", "participatoryBudgeting"]
+    },
     "claims": {
       "type": "array",
       "items": {
@@ -60,7 +101,7 @@ An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `vo
             "required": ["patientId", "ndc", "quantity", "metadataProvenance"]
           },
           "claimedAt": { "type": "string", "format": "date-time" },
-          "status": { "type": "string", "enum": ["submitted", "flagged", "resolved"] },
+          "status": { "type": "string", "enum": ["submitted", "partial", "flagged", "resolved"] },
           "transactionHash": { "type": "string" }
         },
         "required": ["claimId", "pharmacyAddress", "syntheticDemoFields", "claimedAt", "status"]
@@ -77,6 +118,9 @@ An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `vo
             "items": { "type": "string" }
           },
           "leafIndex": { "type": "integer" },
+          "pharmacy": { "type": "string" },
+          "grossAmount": { "type": "string" },
+          "eligibleCap": { "type": "string" },
           "blockNumber": { "type": "integer" }
         },
         "required": ["claimRoot", "proof", "leafIndex", "blockNumber"]
@@ -104,7 +148,15 @@ An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `vo
           "receiptId": { "type": "string" },
           "hash": { "type": "string" },
           "signature": { "type": "string" },
-          "details": { "type": "object" }
+          "chainId": { "type": "string" },
+          "contractAddress": { "type": "string" },
+          "blockNumber": { "type": "integer" },
+          "blockHash": { "type": "string" },
+          "logIndex": { "type": "integer" },
+          "details": {
+            "type": "object",
+            "description": "Decoded on-chain event payload. Supported details.type values: Claimed (with optional carriedGross when partial), PartialSettlementRecorded, CarriedSettlementPaid, ClaimFlagged, ExclusionClaimFlagged, ClaimResolved, ClaimDisputeRetracted, and VoteCast."
+          }
         },
         "required": ["receiptId", "hash", "signature"]
       }
@@ -117,4 +169,7 @@ An export payload contains four top-level arrays: `claims`, `merkle_proofs`, `vo
 Version `1.1.0` completeness metadata is required. Verifiers fail closed when
 `schema_version`, `is_partial`, or `warnings` is absent or malformed. Legacy
 payloads must be migrated before verification so omitting metadata cannot make a
-partial export appear complete.
+partial export appear complete. When `solvencySnapshot` is present, live RPC
+verification (`verify-export.js --rpc`) reconciles both Treasury and
+Participatory Budgeting state at `snapshotBlockNumber` and fails closed on any
+mismatch.
