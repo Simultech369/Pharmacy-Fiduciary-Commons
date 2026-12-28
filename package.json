@@ -46,7 +46,7 @@
     "chai": "^6.3.0",
     "ethers": "^6.18.0",
     "hardhat": "^2.22.16",
-    "solhint": "^5.0.5",
+    "solhint": "^6.2.5",
     "solidity-coverage": "^0.8.17",
     "supertest": "^7.3.2"
   },
