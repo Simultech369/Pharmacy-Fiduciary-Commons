@@ -269,8 +269,25 @@ Residual lows, excavated:
 - **Draft Contract Extraction (`D-04`)**: Speculative draft contracts (`CooperativeParticipatoryBudgeting.sol` and `ReflexiveFiduciaryManifold.sol`) were removed from `contracts/`, eliminating 308 lines of non-runtime Solidity and reducing the active Slither High/Medium baseline in `scripts/check_slither_ci.py` from 12 entries to 9.
 - **Aderyn Upstream Retirement Notice**: Cyfrin officially retired Aderyn and withdrew prebuilt CLI downloads in `aderyn-v0.6.8` (`aderyn-installer.sh` exits `1` with withdrawal notice). Historical `0.6.8` dispositions remain archived above, and CI does not depend on the withdrawn installer.
 - **Tier 1 — Fast Every-Push CI (`.github/workflows/test.yml`)**: Runs `Solhint`, fail-closed `Slither` (`scripts/check_slither_ci.py`), Python `Z3` formal arithmetic/fraud bridges, `solidity-coverage` (`scripts/publish_coverage_summary.js`), and `Foundry` stateful invariants (`test/foundry/*.t.sol`).
-- **Tier 2 — Deep Symbolic & Fuzz Gate (`.github/workflows/deep-security.yml`)**: Scheduled/manual workflow running bounded **Mythril** runtime-bytecode symbolic execution (`scripts/run_mythril_ci.py` across `PBMRebateTreasury`, `PatientFundParticipatoryBudgeting`, and `PharmacyMutualCredit`, failing on any High/Medium SWC finding) plus extended-depth Foundry and Hardhat stateful fuzz campaigns.
+- **Tier 2 — Deep Symbolic & Fuzz Gate (`.github/workflows/deep-security.yml`)**: Scheduled/manual workflow running bounded **Mythril** runtime-bytecode symbolic execution (`scripts/run_mythril_ci.py` across `PBMRebateTreasury`, `TreasuryDisputeLib`, `TreasuryVerifier`, `PatientFundParticipatoryBudgeting`, and `PharmacyMutualCredit`, failing closed on any untriaged High/Medium SWC finding) plus extended-depth Foundry and Hardhat stateful fuzz campaigns.
 - Treat any new High/Medium finding on core contracts as a blocker unless fixed or explicitly triaged here with an exploitability rationale and regression test.
+
+## 2026-12-29 Mythril `viaIR` Runtime-Bytecode Triage (`run 52324594508`)
+
+Following Ring-1 hardening (`viaIR: true`, `optimizer.runs = 50`, `evmVersion: "paris"`), the scheduled Mythril run (`52324594508`, `mythril-symbolic-reports`) surfaced `128` High `SWC-101` findings (`0` Medium, `0` non-`SWC-101` High, `14` Low) across all five core contracts.
+
+Exact EVM bytecode disassembly of all `128` flagged program counters (`scripts/run_mythril_ci.py`) proved **128/128** are benign Solidity `0.8.20` `viaIR` Yul IR compiler idioms misclassified by Mythril's raw-bytecode `IntegerArithmetics` detector:
+
+| Contract | Runtime Bytes | High (`SWC-101`) | Exact Opcode-Verified `viaIR` Idiom Breakdown | Medium | Low |
+| :--- | ---: | ---: | :--- | ---: | :--- |
+| `PBMRebateTreasury` | 21,124 | 41 | 41× `viaIR_abi_calldatasize_guard` (`CALLDATASIZE; PUSH1 0x03; NOT; ADD; SLT`) | 0 | 7× `SWC-116` (deadlines) + 1× `SWC-107` (`flagExclusionWithCredential` `0x0c57e5cb`: `nonReentrant` exit after immutable `TreasuryDisputeLib` `DELEGATECALL` + stateless `TreasuryVerifier` `STATICCALL`) |
+| `TreasuryDisputeLib` | 6,813 | 1 | 1× `viaIR_abi_calldatasize_guard` | 0 | 0 |
+| `TreasuryVerifier` | 2,309 | 10 | 7× `viaIR_abi_calldatasize_guard`; 1× `viaIR_abi_word_alignment` (`PUSH1 0x1f; NOT; DUP2; ADD`, pc `786`); 2× `viaIR_equality_sub_jumpi` (`CHAINID; PUSH32; SUB; JUMPI` in `EIP712._domainSeparatorV4()` at pc `1431`, `PUSH1 0x41; SUB; JUMPI` in `ECDSA.tryRecover` at pc `1809`) | 0 | 0 |
+| `PatientFundParticipatoryBudgeting` | 23,545 | 44 | 44× `viaIR_abi_calldatasize_guard` (including pure view getters such as `totalDebt()`) | 0 | 0 |
+| `PharmacyMutualCredit` | 8,218 | 32 | 32× `viaIR_abi_calldatasize_guard` | 0 | 6× `SWC-116` (voucher expiry & issuer grace deadlines) |
+
+- **Audit of all `unchecked` blocks in `contracts/`:** Only two exist repo-wide: `cursor += 1` inside `while (cursor <= currentRound ...)` (`PatientFundParticipatoryBudgeting.sol:696`) and `_ds.currentEpoch = epoch + 1` incremented at most once per `MIN_EPOCH_DURATION = 3 days` (`PBMRebateTreasury.sol:687`). Neither can overflow.
+- **Fail-Closed Enforcement (`scripts/run_mythril_ci.py` + `test/MythrilViaIRTriage.test.js`):** Rather than disabling `SWC-101` globally, `scripts/run_mythril_ci.py` disassembles each contract's `deployedBytecode` and triages a `SWC-101` finding *only* if the exact EVM opcode window at `issue["address"]` matches one of those three proven `viaIR` idioms (`viaIR_abi_calldatasize_guard`, `viaIR_abi_word_alignment`, or `viaIR_equality_sub_jumpi`). Every other `SWC-101` (including any real overflow in an `unchecked` block) and every non-`SWC-101` High/Medium finding continues to fail closed, while triaged counts remain transparently published in `$GITHUB_STEP_SUMMARY`.
 
 ## Roadmap Decisions From Residual Findings
 
