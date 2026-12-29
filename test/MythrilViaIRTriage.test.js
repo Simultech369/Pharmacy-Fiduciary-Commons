@@ -114,7 +114,11 @@ print(json.dumps({"sev": sev, "blocking": blocking}))
     expect(result.blocking).to.have.lengthOf(1);
   });
 
-  it("validates EIP-170 runtime bytecode extraction for all 5 core contracts", () => {
+  it("validates EIP-170 runtime bytecode extraction for all 5 core contracts", function () {
+    const hre = require("hardhat");
+    if (hre.network.name === "soliditycoverage") {
+      this.skip();
+    }
     const out = execFileSync(pythonBin, ["scripts/run_mythril_ci.py", "--verify-extraction-only"], {
       cwd: repoRoot,
       encoding: "utf-8"
